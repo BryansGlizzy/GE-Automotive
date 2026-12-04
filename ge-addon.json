@@ -1,0 +1,31 @@
+{
+  "id": "automotive",
+  "name": "GE Automotive",
+  "shortName": "GE Auto",
+  "version": "0.1.0",
+  "description": "Mobile-first technician PWA for VIN/plate OCR, NHTSA decoding, job photos, parts & labor logging, mileage, and fleet management.",
+  "minGeVersion": "2.1.0",
+  "routePrefix": "/apps/automotive",
+  "pwa": {
+    "themeColor": "#f3f6fb",
+    "backgroundColor": "#f3f6fb",
+    "description": "Mobile automotive field documentation, VIN scanning, mileage, and fleet expense tracking.",
+    "icons": [
+      { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    ]
+  },
+  "entry": {
+    "client": "dist/client/index.js",
+    "server": "dist/server/index.js"
+  },
+  "permissions": [
+    "jobs:read",
+    "jobs:write_intake",
+    "jobs:attachments",
+    "expenses:write",
+    "invoices:draft",
+    "app_records:read_write",
+    "tax:provide_mileage",
+    "ai:vision"
+  ]
+}

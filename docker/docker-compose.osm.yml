@@ -1,0 +1,34 @@
+# Self-Hosted Virginia OpenStreetMap Stack (OSRM Routing + Photon Geocoding)
+# Footprint: ~300 MB download, ~1-2 GB RAM, <1.5 GB disk
+#
+# Quick start:
+#   1. Download Virginia PBF & prepare OSRM graph (one-time):
+#      ./prepare-virginia-osm.sh
+#   2. Start services:
+#      docker compose -f docker/docker-compose.osm.yml up -d
+#   3. Configure GlassExpense (.env) or Futures Auto → Trips → OSM Settings:
+#      OSM_OSRM_URL=http://localhost:5050
+#      OSM_PHOTON_URL=http://localhost:2322
+
+services:
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    container_name: futures-osm-osrm
+    restart: unless-stopped
+    ports:
+      - "5050:5000"
+    volumes:
+      - ./osm-data/osrm:/data:ro
+    command: osrm-routed --algorithm mld /data/virginia-latest.osrm
+
+  photon:
+    image: rtuszik/photon-docker:latest
+    container_name: futures-osm-photon
+    restart: unless-stopped
+    ports:
+      - "2322:2322"
+    environment:
+      - UPDATE_STRATEGY=DISABLED
+      - REGION=usa
+    volumes:
+      - ./osm-data/photon:/photon/photon_data
