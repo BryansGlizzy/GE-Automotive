@@ -1,7 +1,7 @@
 import type { Router } from 'express';
 
 /**
- * Futures-Automotive server router mounted at `/api/addons/automotive/*`.
+ * GE-Automotive server router mounted at `/api/addons/automotive/*`.
  * All routes are automatically protected by GlassExpense's JWT session middleware.
  *
  * Endpoints:
@@ -50,7 +50,7 @@ function cleanHttpUrl(raw: unknown): string {
 async function geocodePhoton(query: string, photonBase: string): Promise<Array<{ label: string; lat: number; lon: number }>> {
   const url = `${photonBase}/api?q=${encodeURIComponent(query)}&limit=5&lat=${VA_LAT}&lon=${VA_LON}`;
   const resp = await fetch(url, {
-    headers: { 'User-Agent': 'FuturesAutomotive/1.0 (dev@futurelabz.dev)' },
+    headers: { 'User-Agent': 'GE-Automotive/1.0 (dev@futurelabz.dev)' },
     signal: AbortSignal.timeout(5_000),
   });
   if (!resp.ok) throw new Error(`Photon returned HTTP ${resp.status}`);
@@ -71,7 +71,7 @@ async function geocodePhoton(query: string, photonBase: string): Promise<Array<{
 async function geocodeNominatim(query: string): Promise<Array<{ label: string; lat: number; lon: number }>> {
   const url = `${PUBLIC_NOMINATIM_URL}/search?format=json&limit=5&countrycodes=us&q=${encodeURIComponent(query)}`;
   const resp = await fetch(url, {
-    headers: { 'User-Agent': 'FuturesAutomotive/1.0 (dev@futurelabz.dev)' },
+    headers: { 'User-Agent': 'GE-Automotive/1.0 (dev@futurelabz.dev)' },
     signal: AbortSignal.timeout(8_000),
   });
   if (!resp.ok) throw new Error(`Nominatim returned HTTP ${resp.status}`);
@@ -312,7 +312,7 @@ export default function registerAddonRouter(router: Router) {
 
       const routeUrl = `${osrmBase}/route/v1/driving/${fromLon},${fromLat};${toLon},${toLat}?overview=false`;
       const resp = await fetch(routeUrl, {
-        headers: { 'User-Agent': 'Futures-Automotive-GlassExpense/1.0' },
+        headers: { 'User-Agent': 'GE-Automotive-GlassExpense/1.0' },
         signal: AbortSignal.timeout(12_000),
       });
       if (!resp.ok) return res.status(502).json({ error: `OSRM returned HTTP ${resp.status}` });

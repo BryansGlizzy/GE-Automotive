@@ -6,14 +6,14 @@
 #      ./prepare-virginia-osm.sh
 #   2. Start services:
 #      docker compose -f docker/docker-compose.osm.yml up -d
-#   3. Configure GlassExpense (.env) or Futures Auto → Trips → OSM Settings:
+#   3. Configure GlassExpense (.env) or GE Auto → Trips → OSM Settings:
 #      OSM_OSRM_URL=http://localhost:5050
 #      OSM_PHOTON_URL=http://localhost:2322
 
 services:
   osrm:
     image: ghcr.io/project-osrm/osrm-backend:latest
-    container_name: futures-osm-osrm
+    container_name: ge-osm-osrm
     restart: unless-stopped
     ports:
       - "5050:5000"
@@ -23,7 +23,7 @@ services:
 
   photon:
     image: rtuszik/photon-docker:latest
-    container_name: futures-osm-photon
+    container_name: ge-osm-photon
     restart: unless-stopped
     ports:
       - "2322:2322"

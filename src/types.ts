@@ -143,7 +143,7 @@ export interface OsmSettingsRecord {
   presets: Array<{ label: string; address: string }>;
 }
 
-// Subset of GlassExpense's GeAddonSdk used by Futures-Automotive
+// Subset of GlassExpense's GeAddonSdk used by GE-Automotive
 export interface JobView {
   id: string;
   title: string;

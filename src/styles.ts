@@ -1,4 +1,4 @@
-const STYLE_ID = 'futures-automotive-liquid-glass-css';
+const STYLE_ID = 'ge-automotive-liquid-glass-css';
 
 const CSS = `
 .fa-root {

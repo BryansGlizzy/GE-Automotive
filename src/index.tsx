@@ -14,10 +14,10 @@ import { MapPinIcon, MoonIcon, ScanIcon, SunIcon, TruckIcon, WrenchIcon } from '
 
 type Tab = 'jobs' | 'scan' | 'trips' | 'fleet';
 
-const THEME_KEY = 'futures_auto_theme';
+const THEME_KEY = 'ge_auto_theme';
 
 /**
- * Registers Futures-Automotive hooks inside GlassExpense Core:
+ * Registers GE-Automotive hooks inside GlassExpense Core:
  *  1. Injects an "Automotive Field Summary" panel into GE's Job Detail page.
  *  2. Registers a Tax Data Provider so logged business mileage trips automatically
  *     roll up into GE's Schedule C Tax Center (standard mileage & per-vehicle stats).

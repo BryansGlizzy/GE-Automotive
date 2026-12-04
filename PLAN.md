@@ -1,14 +1,14 @@
-# GlassExpense Platform + `Futures-Automotive` — Finalized Master Plan
+# GlassExpense Platform + `GE-Automotive` — Finalized Master Plan
 
 > [!NOTE]
 > **Status:** Implemented & Verified — Phases 1–5 Complete  
-> **Repositories:** `glassexpense` (Core Platform), `Futures-Automotive` (First Addon Repo), `futures-services` (Customer Booking Site)
+> **Repositories:** `glassexpense` (Core Platform), `GE-Automotive` (First Addon Repo), `futures-services` (Customer Booking Site)
 
 ---
 
 ## 1. Architecture Overview: The "Odoo-Style" Triangle
 
-**GlassExpense (GE)** evolves into a **modular zero-knowledge E2EE platform**, while **`Futures-Automotive`** lives in its own GitHub repository as an **installable GE Addon** that mounts inside GE at `/apps/automotive` **and** installs on mobile devices as its own standalone PWA.
+**GlassExpense (GE)** evolves into a **modular zero-knowledge E2EE platform**, while **`GE-Automotive`** lives in its own GitHub repository as an **installable GE Addon** that mounts inside GE at `/apps/automotive` **and** installs on mobile devices as its own standalone PWA.
 
 ```mermaid
 flowchart TD
@@ -22,7 +22,7 @@ flowchart TD
         CORE --- PLAT
     end
 
-    PLAT -->|"Mounted at /apps/automotive\n(Own PWA Manifest + Lazy Bundle)"| FA["Futures-Automotive Addon\n(Separate GitHub Repo)"]
+    PLAT -->|"Mounted at /apps/automotive\n(Own PWA Manifest + Lazy Bundle)"| FA["GE-Automotive Addon\n(Separate GitHub Repo)"]
     FA -->|"VIN Decode"| NHTSA["NHTSA vPIC API (Free)"]
     FA -->|"Address & Distance\n(Virginia OSM)"| OSM["Self-Hosted OSM\n(OSRM + Photon, .env + Settings UI)"]
     FA -->|"AI Vision OCR (Primary)\n+ Tesseract.js (Fallback)"| AI["GE BYOK AI Relay"]
@@ -87,8 +87,8 @@ To make addon authoring and installation approachable—even if you haven't buil
 ```json
 {
   "id": "automotive",
-  "name": "Futures Automotive",
-  "shortName": "Futures Auto",
+  "name": "GE Automotive",
+  "shortName": "GE Auto",
   "version": "1.0.0",
   "minGeVersion": "2.1.0",
   "routePrefix": "/apps/automotive",
@@ -115,15 +115,15 @@ To make addon authoring and installation approachable—even if you haven't buil
 ```
 
 ### 4.2 Mode A: Development / Build-Time Install (From GitHub Repo)
-Best while developing `Futures-Automotive` or customizing code:
-1. Clone or link the addon repo into `glassexpense/addons/automotive` (or point `GE_LOCAL_ADDONS=/Users/future/Desktop/local-dev/Futures-Automotive` in `.env`).
+Best while developing `GE-Automotive` or customizing code:
+1. Clone or link the addon repo into `glassexpense/addons/automotive` (or point `GE_LOCAL_ADDONS=/Users/future/Desktop/local-dev/GE-Automotive` in `.env`).
 2. Run `npm run addon:build` (or `npm run dev` with live HMR).
 3. Vite compiles the addon's `src/index.ts` into a standard ES Module (`dist/client/index.js`) using GE's shared React/Tailwind runtime (so React isn't bundled twice).
 
 ### 4.3 Mode B: Prebuilt Runtime Install (From GitHub Releases — Odoo Style)
 Best for end-users running GE in Docker who don't want to touch code or rebuild containers:
-1. A GitHub Action in `Futures-Automotive` runs `npm run build:addon` on every version tag (`v1.0.0`) and attaches `futures-automotive-v1.0.0.tar.gz` (containing `ge-addon.json`, `dist/client/*`, `dist/server/*`, `assets/*`) to the GitHub Release.
-2. In GE's **Admin → Addons** UI (or via CLI `ge-addon install github:user/Futures-Automotive@v1.0.0`), GE downloads the release tarball, verifies its SHA-256 checksum, extracts it to `DATA_DIR/addons/automotive/`, and enables it.
+1. A GitHub Action in `GE-Automotive` runs `npm run build:addon` on every version tag (`v1.0.0`) and attaches `ge-automotive-v1.0.0.tar.gz` (containing `ge-addon.json`, `dist/client/*`, `dist/server/*`, `assets/*`) to the GitHub Release.
+2. In GE's **Admin → Addons** UI (or via CLI `ge-addon install github:user/GE-Automotive@v1.0.0`), GE downloads the release tarball, verifies its SHA-256 checksum, extracts it to `DATA_DIR/addons/automotive/`, and enables it.
 3. **How GE loads it at runtime (no rebuild needed):**
    - **Frontend:** GE's Express server serves `/addons/automotive/dist/client/index.js` and `/apps/automotive/manifest.webmanifest`. GE's shell dynamically `import()`s the addon's ES module, passing it the `GeAddonSdk` object (auth, E2EE crypto helpers, `app_records` API, `job_attachments` API, React Router mount).
    - **Backend (Optional Proxy Routes):** GE mounts the addon's `dist/server/index.js` Express router under `/api/addons/automotive/*` (protected by GE's JWT auth middleware + strict SSRF/allowlist rules).
@@ -133,10 +133,10 @@ Best for end-users running GE in Docker who don't want to touch code or rebuild 
 
 ---
 
-## 5. `Futures-Automotive` Addon Specification
+## 5. `GE-Automotive` Addon Specification
 
 ### 5.1 Standalone Mobile PWA (`/apps/automotive`)
-- **Own PWA Manifest & Icons:** Installing `/apps/automotive` on iOS/Android creates a dedicated **Futures Auto** home-screen icon with zero GE finance/accounting clutter.
+- **Own PWA Manifest & Icons:** Installing `/apps/automotive` on iOS/Android creates a dedicated **GE Auto** home-screen icon with zero GE finance/accounting clutter.
 - **4-Tab Mobile Navigation:**
   1. **Jobs** — Active & upcoming assigned Jobs (pulled from GE), status pill (`Scheduled → En Route → Diagnosing → In Progress → Completed`), one-tap address launch to Maps, quick open.
   2. **Job Workspace** — Vehicle card (Year/Make/Model/Engine/VIN/Plate/Odometer), **Scan VIN / Plate** camera button, **Add Photos** (`VIN`, `Plate`, `Before`, `During`, `After`, `Diagnostic`), **Log Parts & Labor**, and **Log Trip**.
@@ -165,7 +165,7 @@ Best for end-users running GE in Docker who don't want to touch code or rebuild 
   - Automatically feeds GE's Tax Center `business_miles` and generates IRS-compliant mileage log exports (Date, Start, Destination, Business Purpose/Job, Vehicle, Miles).
 
 ### 5.5 Multi-Vehicle Fleet & Tax Center Integration
-- Each Service Vehicle in `Futures-Automotive` links 1-to-1 with a dedicated GE **Expense Account** (`mode: 'expense'`, `ledger_type: 'vehicle'`, e.g., *"Service Truck #1"*).
+- Each Service Vehicle in `GE-Automotive` links 1-to-1 with a dedicated GE **Expense Account** (`mode: 'expense'`, `ledger_type: 'vehicle'`, e.g., *"Service Truck #1"*).
 - **Fuel Fill-up** → saves rich `fuel_fillup` `app_record` (`gallons`, `price_per_gallon`, `odometer`, `mpg`) **and** creates a linked GE `expense` in that vehicle's Expense Account (with receipt + `line_9_vehicle` tag).
 - **Maintenance Record** → saves rich `maintenance_record` `app_record` (`service_type`, `odometer`, `next_due_miles`, `vendor`) **and** creates a linked GE `expense` in that vehicle's Expense Account.
 - **Tax Center Integration:** GE's browser Tax Center consumes the Automotive addon's `TaxDataProvider` so Standard Mileage (auto-summed from `mileage_trip` records) vs. Actual Vehicle Expenses (auto-summed from vehicle Expense Accounts, weighted by per-vehicle `business_use_pct`) are compared automatically with zero double-counting.
@@ -178,6 +178,6 @@ Best for end-users running GE in Docker who don't want to touch code or rebuild 
 |---|---|---|
 | **Phase 1: GE Org & Mode Foundation** | `glassexpense` | Account Mode modal (Personal vs. Org) + context-aware UI labels; `ledger_type` on `JobBlob`; `orgs`, `org_members`, `org_keys`, `job_assignments` tables & E2EE ECDH auto-wrap; per-ledger access control. |
 | **Phase 2: GE Addon Platform** | `glassexpense` | `job_attachments` & `app_records` E2EE tables/APIs; `ge-addon.json` loader (local dev + GitHub Release runtime tarball); `/apps/<id>` multi-PWA manifest & Service Worker routing; `GeAddonSdk` + browser hooks (Job Tabs, Intake/Estimate helpers, Tax Provider); `docs/ADDON_DEVELOPMENT.md` + `hello-world` example. |
-| **Phase 3: `Futures-Automotive` Core PWA & Job Flow** | `Futures-Automotive` | Scaffold repo as a GE addon with GitHub Release build script; 4-tab mobile PWA shell; Job list + Status Stages; AI Vision + Tesseract OCR; NHTSA VIN decoder proxy; encrypted multi-photo capture; Parts & Labor logging → GE Estimate draft. |
-| **Phase 4: Virginia OSM Mileage & Multi-Vehicle Fleet** | `Futures-Automotive` | `docker-compose.osm.yml` (Virginia OSRM + Photon) + OSM Settings modal; point-to-point Trip Logger; Multi-vehicle Fleet manager linked to GE Vehicle Expense Accounts; Fuel Fill-up (gallons, \$/gal, MPG) & Maintenance logging. |
-| **Phase 5: Tax Center Integration & Polish** | Both | Wire `TaxDataProvider` into GE Tax Center (auto-summed business miles, per-vehicle business-use %, Schedule C Part IV); IRS CSV/PDF mileage & maintenance exports; end-to-end verification across `futures-services` → `glassexpense` → `Futures-Automotive`. |
+| **Phase 3: `GE-Automotive` Core PWA & Job Flow** | `GE-Automotive` | Scaffold repo as a GE addon with GitHub Release build script; 4-tab mobile PWA shell; Job list + Status Stages; AI Vision + Tesseract OCR; NHTSA VIN decoder proxy; encrypted multi-photo capture; Parts & Labor logging → GE Estimate draft. |
+| **Phase 4: Virginia OSM Mileage & Multi-Vehicle Fleet** | `GE-Automotive` | `docker-compose.osm.yml` (Virginia OSRM + Photon) + OSM Settings modal; point-to-point Trip Logger; Multi-vehicle Fleet manager linked to GE Vehicle Expense Accounts; Fuel Fill-up (gallons, \$/gal, MPG) & Maintenance logging. |
+| **Phase 5: Tax Center Integration & Polish** | Both | Wire `TaxDataProvider` into GE Tax Center (auto-summed business miles, per-vehicle business-use %, Schedule C Part IV); IRS CSV/PDF mileage & maintenance exports; end-to-end verification across `futures-services` → `glassexpense` → `GE-Automotive`. |
