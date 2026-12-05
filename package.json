@@ -1,6 +1,6 @@
 {
   "name": "ge-automotive",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "GlassExpense addon: mobile-first Liquid Glass PWA for automotive technicians.",
