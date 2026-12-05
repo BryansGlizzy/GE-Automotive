@@ -153,14 +153,14 @@ export function App({ sdk }: { sdk: GeAddonSdk }) {
       <header className="fa-header">
         <div className="fa-container" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{
-              width: 34, height: 34, borderRadius: 11,
-              background: 'linear-gradient(135deg, #0a66ff, #00c2ff)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff',
-              boxShadow: '0 6px 16px -4px rgba(10, 102, 255, 0.45)',
-            }}>
-              <WrenchIcon size={18} />
-            </div>
+            <img
+              src={`/addons/${sdk.addonId}/assets/icon-192.png`}
+              alt="GE Auto"
+              style={{
+                width: 36, height: 36, borderRadius: 10, display: 'block',
+                boxShadow: '0 6px 16px -4px rgba(10, 102, 255, 0.35)',
+              }}
+            />
             <div>
               <div style={{ fontWeight: 800, fontSize: 15, letterSpacing: '-0.02em', lineHeight: 1.1 }}>GE Auto</div>
               <div style={{ fontSize: 11, color: 'var(--fa-text-soft)', fontWeight: 500 }}>{sdk.user.username}</div>
