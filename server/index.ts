@@ -280,6 +280,61 @@ export default function registerAddonRouter(router: Router) {
     }
   });
 
+  router.post('/osm/reverse', async (req, res) => {
+    try {
+      const lat = Number(req.body?.lat);
+      const lon = Number(req.body?.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+        return res.status(400).json({ error: 'Valid lat and lon coordinates are required' });
+      }
+      const allowPublic = req.body?.allowPublicFallback !== false;
+      const photonBase = cleanHttpUrl(req.body?.photonUrl) || cleanHttpUrl(process.env.OSM_PHOTON_URL);
+
+      if (photonBase) {
+        try {
+          const resp = await fetch(`${photonBase}/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&limit=1`, {
+            headers: { 'User-Agent': 'GE-Automotive/1.0 (dev@futurelabz.dev)' },
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (resp.ok) {
+            const json: any = await resp.json();
+            const f = Array.isArray(json?.features) ? json.features[0] : null;
+            const p = f?.properties || {};
+            const street = [p.housenumber, p.street || p.name].filter(Boolean).join(' ');
+            const label = [street, p.city || p.town || p.village, p.state, p.postcode].filter(Boolean).join(', ');
+            if (label) return res.json({ label, lat, lon, provider: 'self_hosted_photon' });
+          }
+        } catch {
+          if (!allowPublic) {
+            return res.json({ label: `${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon, provider: 'coords' });
+          }
+        }
+      }
+
+      if (allowPublic) {
+        try {
+          const resp = await fetch(`${PUBLIC_NOMINATIM_URL}/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`, {
+            headers: { 'User-Agent': 'GE-Automotive/1.0 (dev@futurelabz.dev)' },
+            signal: AbortSignal.timeout(8_000),
+          });
+          if (resp.ok) {
+            const row: any = await resp.json();
+            const a = row?.address || {};
+            const street = [a.house_number, a.road].filter(Boolean).join(' ');
+            const city = a.city || a.town || a.village || a.hamlet || a.county;
+            const shortLabel = [street, city, a.state, a.postcode].filter(Boolean).join(', ');
+            const label = shortLabel || String(row?.display_name || '');
+            if (label) return res.json({ label, lat, lon, provider: 'public_nominatim' });
+          }
+        } catch { /* fall through to coords */ }
+      }
+
+      res.json({ label: `${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon, provider: 'coords' });
+    } catch (err: any) {
+      res.status(502).json({ error: err?.message || 'Reverse geocoding failed' });
+    }
+  });
+
   router.post('/osm/route', async (req, res) => {
     try {
       const b = req.body ?? {};
@@ -296,18 +351,35 @@ export default function registerAddonRouter(router: Router) {
       let fromLabel = String(b.fromAddress || '').trim();
       let toLabel = String(b.toAddress || '').trim();
 
+      const parseCoords = (s: string): { lat: number; lon: number } | null => {
+        const m = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(s);
+        if (!m) return null;
+        const la = Number(m[1]), lo = Number(m[2]);
+        return Number.isFinite(la) && Number.isFinite(lo) && la >= -90 && la <= 90 && lo >= -180 && lo <= 180 ? { lat: la, lon: lo } : null;
+      };
+
       if (!Number.isFinite(fromLat) || !Number.isFinite(fromLon)) {
         if (!fromLabel) return res.status(400).json({ error: 'Starting address is required' });
-        const { results: hits } = await geocodeAddress(fromLabel, photonBase, allowPublic);
-        if (!hits[0]) return res.status(404).json({ error: `Could not locate starting address: "${fromLabel}"` });
-        fromLat = hits[0].lat; fromLon = hits[0].lon; fromLabel = hits[0].label;
+        const direct = parseCoords(fromLabel);
+        if (direct) {
+          fromLat = direct.lat; fromLon = direct.lon;
+        } else {
+          const { results: hits } = await geocodeAddress(fromLabel, photonBase, allowPublic);
+          if (!hits[0]) return res.status(404).json({ error: `Could not locate starting address: "${fromLabel}"` });
+          fromLat = hits[0].lat; fromLon = hits[0].lon; fromLabel = hits[0].label;
+        }
       }
 
       if (!Number.isFinite(toLat) || !Number.isFinite(toLon)) {
         if (!toLabel) return res.status(400).json({ error: 'Destination address is required' });
-        const { results: hits } = await geocodeAddress(toLabel, photonBase, allowPublic);
-        if (!hits[0]) return res.status(404).json({ error: `Could not locate destination address: "${toLabel}"` });
-        toLat = hits[0].lat; toLon = hits[0].lon; toLabel = hits[0].label;
+        const direct = parseCoords(toLabel);
+        if (direct) {
+          toLat = direct.lat; toLon = direct.lon;
+        } else {
+          const { results: hits } = await geocodeAddress(toLabel, photonBase, allowPublic);
+          if (!hits[0]) return res.status(404).json({ error: `Could not locate destination address: "${toLabel}"` });
+          toLat = hits[0].lat; toLon = hits[0].lon; toLabel = hits[0].label;
+        }
       }
 
       const routeUrl = `${osrmBase}/route/v1/driving/${fromLon},${fromLat};${toLon},${toLat}?overview=false`;

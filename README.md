@@ -5,9 +5,9 @@ Mobile-first **Apple-style Liquid Glass** PWA (light-mode first with dark-mode t
 ## Features
 - **Jobs & Dispatch:** Active GlassExpense Jobs with status stages (`Scheduled → En Route → Diagnosing → In Progress → Completed`), one-tap Maps navigation, and an **In-Job Trip & Booking Dispatch** pane pulling customer address, vehicle, services, parts policy, and preferred window directly from GE intake.
 - **VIN / License Plate / Odometer OCR + NHTSA Decode:** AI Vision primary (via GlassExpense BYOK AI settings) with local `tesseract.js` fallback and free **NHTSA vPIC** VIN decoding, syncing straight into GE `JobBlob.intake` and Invoicing 2.0.
-- **Encrypted Job Photos:** Multi-photo capture (`VIN`, `Plate`, `Before`, `During`, `After`, `Diagnostic`) encrypted client-side with `jobKey` via `job_attachments`.
+- **Encrypted Job Photos:** Multi-photo capture (`VIN`, `Plate`, `Before`, `During`, `After`, `Diagnostic`) encrypted client-side with `jobKey` via `job_attachments`, and selectable directly inside GlassExpense's Invoicing 2.0 preview, print view, and PDF/email exports.
 - **Parts & Labor → GE Estimate Draft:** Logs parts (creating GE Job expenses with optional receipt photos) and labor hours directly into GE's Invoicing 2.0 Estimate draft.
-- **Point-to-Point Mileage (Self-Hosted OpenStreetMap):** Regional **OSRM** + **Photon** Docker stack with automatic US/Google Maps address abbreviation expansion, saved starting presets, One-Way/Round-Trip toggle, and IRS CSV export.
+- **Point-to-Point Mileage (Self-Hosted OpenStreetMap):** Regional **OSRM** + **Photon** Docker stack with automatic US/Google Maps address abbreviation expansion, one-tap **My Location** approximate self-locate (reverse geocoded via Photon/Nominatim), saved starting presets, One-Way/Round-Trip toggle, and IRS CSV export.
 - **Multi-Vehicle Fleet & Tax Center Sync:** 1-to-N service vehicles linked 1-to-1 with GE Vehicle Expense ledgers, Fuel Fill-ups (gallons, \$/gal, MPG, receipt), Maintenance records, Fleet CSV export, and automatic Schedule C mileage & Part IV sync into GlassExpense's Tax Center.
 
 ---

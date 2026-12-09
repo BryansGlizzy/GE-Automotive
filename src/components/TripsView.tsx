@@ -3,6 +3,7 @@ import type {
   AppRecordView, GeAddonSdk, JobView, MileageTripRecord, OsmSettingsRecord, ServiceVehicleRecord,
 } from '../types';
 import { DownloadIcon, MapPinIcon, NavigationIcon, PlusIcon, SettingsIcon, TrashIcon } from './Icons';
+import { locateCurrentAddress } from '../lib/location';
 
 interface Props {
   sdk: GeAddonSdk;
@@ -373,9 +374,32 @@ export default function TripsView({ sdk, jobs, vehicles, prefillJob, onClearPref
 
         {/* Starting Address + Quick Presets */}
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, flexWrap: 'wrap', gap: 4 }}>
             <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)' }}>Starting Address</label>
-            <div style={{ display: 'flex', gap: 5 }}>
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="fa-chip"
+                disabled={Boolean(busy)}
+                style={{ padding: '2px 8px', fontSize: 11, color: 'var(--fa-accent)' }}
+                onClick={async () => {
+                  setBusy('Locating approx. position…');
+                  setMsg(null);
+                  try {
+                    const loc = await locateCurrentAddress(sdk, osmSettings);
+                    setStartAddr(loc.label);
+                    setStartSuggestions([]);
+                    setMsg({ kind: 'ok', text: `Located: ${loc.label}` });
+                  } catch (err: any) {
+                    setMsg({ kind: 'err', text: err?.message || 'Could not get current location' });
+                  } finally {
+                    setBusy(null);
+                  }
+                }}
+              >
+                <MapPinIcon size={11} />
+                <span>My Location</span>
+              </button>
               {osmSettings.presets.filter(p => p.address.trim()).map((p, i) => (
                 <button key={i} type="button" className="fa-chip" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setStartAddr(p.address)}>
                   {p.label}
@@ -414,7 +438,32 @@ export default function TripsView({ sdk, jobs, vehicles, prefillJob, onClearPref
 
         {/* Destination Address */}
         <div>
-          <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>Destination Address</label>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+            <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)' }}>Destination Address</label>
+            <button
+              type="button"
+              className="fa-chip"
+              disabled={Boolean(busy)}
+              style={{ padding: '2px 8px', fontSize: 11, color: 'var(--fa-accent)' }}
+              onClick={async () => {
+                setBusy('Locating approx. position…');
+                setMsg(null);
+                try {
+                  const loc = await locateCurrentAddress(sdk, osmSettings);
+                  setDestAddr(loc.label);
+                  setDestSuggestions([]);
+                  setMsg({ kind: 'ok', text: `Located: ${loc.label}` });
+                } catch (err: any) {
+                  setMsg({ kind: 'err', text: err?.message || 'Could not get current location' });
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              <MapPinIcon size={11} />
+              <span>My Location</span>
+            </button>
+          </div>
           <input
             type="text"
             value={destAddr}

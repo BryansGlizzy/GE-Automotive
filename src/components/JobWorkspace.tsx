@@ -7,6 +7,7 @@ import {
 } from '../types';
 import { decodeVin, isValidVinFormat, normalizeVin } from '../lib/vin';
 import { scanVehicleImage } from '../lib/ocr';
+import { locateCurrentAddress } from '../lib/location';
 import { ArrowLeftIcon, CameraIcon, CheckIcon, MapPinIcon, NavigationIcon, PlusIcon, ScanIcon, SparklesIcon, TrashIcon } from './Icons';
 
 interface Props {
@@ -551,9 +552,31 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
             </div>
 
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, flexWrap: 'wrap', gap: 4 }}>
                 <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)' }}>Starting Address</label>
-                <div style={{ display: 'flex', gap: 5 }}>
+                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="fa-chip"
+                    disabled={Boolean(busy)}
+                    style={{ padding: '2px 8px', fontSize: 11, color: 'var(--fa-accent)' }}
+                    onClick={async () => {
+                      setBusy('Locating approx. position…');
+                      setBanner(null);
+                      try {
+                        const loc = await locateCurrentAddress(sdk, osmSettings);
+                        setTripStart(loc.label);
+                        setBanner({ kind: 'ok', text: `Located: ${loc.label}` });
+                      } catch (err: any) {
+                        setBanner({ kind: 'err', text: err?.message || 'Could not get current location' });
+                      } finally {
+                        setBusy(null);
+                      }
+                    }}
+                  >
+                    <MapPinIcon size={11} />
+                    <span>My Location</span>
+                  </button>
                   {(osmSettings.presets || []).filter(p => p.address.trim()).map((p, i) => (
                     <button key={i} type="button" className="fa-chip" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setTripStart(p.address)}>
                       {p.label}

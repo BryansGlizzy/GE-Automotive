@@ -2,7 +2,7 @@
   "id": "automotive",
   "name": "GE Automotive",
   "shortName": "GE Auto",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "repository": "BryansGlizzy/GE-Automotive",
   "description": "Mobile-first technician PWA for VIN/plate OCR, NHTSA decoding, job photos, parts & labor logging, mileage, and fleet management.",
   "minGeVersion": "2.1.0",

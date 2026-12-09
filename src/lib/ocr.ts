@@ -56,8 +56,33 @@ function extractFromRawText(text: string): Omit<OcrResult, 'source'> {
   };
 }
 
+async function fileToResizedBlob(file: File | Blob, maxDim = 1600): Promise<Blob> {
+  const imgUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = imgUrl;
+    });
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    return blob || file;
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(imgUrl);
+  }
+}
+
 /**
- * Primary: AI Vision via `/api/addons/automotive/ocr` using the user's GE BYOK AI settings.
+ * Primary: AI Vision via `/api/addons/automotive/ocr` using the user's GE BYOK AI settings (unless user selected local Tesseract).
  * Fallback: On-device Tesseract.js via `sdk.ai.ocrTextLocal(file)`.
  */
 export async function scanVehicleImage(
@@ -65,10 +90,10 @@ export async function scanVehicleImage(
   file: File | Blob,
   target?: 'vin' | 'plate' | 'odometer' | 'any',
 ): Promise<OcrResult> {
-  // 1. Try AI Vision first if configured
+  // 1. Try AI Vision first if configured AND user has not explicitly selected on-device Tesseract
   try {
     const profile = await sdk.ai.getSettings();
-    if (profile?.api_key && profile?.base_url) {
+    if (!profile?.use_on_device_ai && profile?.api_key && profile?.base_url) {
       const { base64, mimeType } = await fileToResizedBase64(file);
       const res = await sdk.addonFetch<OcrResult>('ocr', {
         method: 'POST',
@@ -82,8 +107,9 @@ export async function scanVehicleImage(
     // Fall through cleanly to local Tesseract
   }
 
-  // 2. Fallback to local Tesseract.js
-  const rawText = await sdk.ai.ocrTextLocal(file);
+  // 2. Local Tesseract.js (resize large mobile camera photos to JPEG first for fast, reliable on-device OCR)
+  const prepared = await fileToResizedBlob(file, 1600);
+  const rawText = await sdk.ai.ocrTextLocal(prepared);
   return {
     source: 'tesseract',
     ...extractFromRawText(rawText),
