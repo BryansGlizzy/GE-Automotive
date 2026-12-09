@@ -201,7 +201,7 @@ export interface AppRecordView<T = any> {
 export interface GeAddonSdk {
   addonId: string;
   user: { id: string; username: string };
-  host?: { name: string; homeUrl: string; iconUrl: string };
+  host?: { name: string; homeUrl: string; iconUrl: string; addonIconUrl?: string };
   jobs: {
     list: () => Promise<JobView[]>;
     get: (jobId: string) => Promise<JobView | null>;
@@ -238,6 +238,9 @@ export interface GeAddonSdk {
       businessMiles?: number;
       vehicles?: Array<{ id: string; name: string; businessMiles: number; businessUsePct: number; linkedJobId?: string | null }>;
     }) => Promise<void>;
+  };
+  location?: {
+    getCurrentPosition: (opts?: { enableHighAccuracy?: boolean; timeout?: number; maximumAge?: number }) => Promise<{ lat: number; lon: number; accuracy: number }>;
   };
   proxyFetch: <T = any>(
     proxyName: string,

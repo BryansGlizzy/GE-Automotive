@@ -103,6 +103,7 @@ export function App({ sdk }: { sdk: GeAddonSdk }) {
   const [selectedJob, setSelectedJob] = useState<JobView | null>(null);
   const [tripPrefillJob, setTripPrefillJob] = useState<JobView | null>(null);
   const [loading, setLoading] = useState(true);
+  const [addonIconError, setAddonIconError] = useState(false);
 
   useEffect(() => {
     injectLiquidGlassStyles();
@@ -181,15 +182,27 @@ export function App({ sdk }: { sdk: GeAddonSdk }) {
       <header className="fa-header">
         <div className="fa-container" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div
-              style={{
-                width: 36, height: 36, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                background: 'linear-gradient(135deg, #0a66ff, #0284c7)', color: '#ffffff',
-                boxShadow: '0 6px 16px -4px rgba(10, 102, 255, 0.35)',
-              }}
-            >
-              <WrenchIcon size={18} />
-            </div>
+            {sdk.host?.addonIconUrl && !addonIconError ? (
+              <img
+                src={sdk.host.addonIconUrl}
+                alt="GE Auto"
+                onError={() => setAddonIconError(true)}
+                style={{
+                  width: 36, height: 36, borderRadius: 10, display: 'block', objectFit: 'cover',
+                  boxShadow: '0 6px 16px -4px rgba(10, 102, 255, 0.35)',
+                }}
+              />
+            ) : (
+              <div
+                style={{
+                  width: 36, height: 36, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  background: 'linear-gradient(135deg, #0a66ff, #0284c7)', color: '#ffffff',
+                  boxShadow: '0 6px 16px -4px rgba(10, 102, 255, 0.35)',
+                }}
+              >
+                <WrenchIcon size={18} />
+              </div>
+            )}
             <div>
               <div style={{ fontWeight: 800, fontSize: 15, letterSpacing: '-0.02em', lineHeight: 1.1 }}>GE Auto</div>
               <div style={{ fontSize: 11, color: 'var(--fa-text-soft)', fontWeight: 500 }}>{sdk.user.username}</div>
