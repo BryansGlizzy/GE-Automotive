@@ -2,10 +2,11 @@
   "id": "automotive",
   "name": "GE Automotive",
   "shortName": "GE Auto",
-  "version": "0.1.4",
+  "version": "0.2.0",
+  "sandbox": 2,
   "repository": "BryansGlizzy/GE-Automotive",
   "description": "Mobile-first technician PWA for VIN/plate OCR, NHTSA decoding, job photos, parts & labor logging, mileage, and fleet management.",
-  "minGeVersion": "2.1.0",
+  "minGeVersion": "2.2.0",
   "routePrefix": "/apps/automotive",
   "pwa": {
     "themeColor": "#f3f6fb",
@@ -20,8 +21,32 @@
     ]
   },
   "entry": {
-    "client": "dist/client/index.js",
-    "server": "dist/server/index.js"
+    "client": "dist/client/index.js"
+  },
+  "proxies": {
+    "nhtsa": {
+      "baseUrl": "https://vpic.nhtsa.dot.gov/api",
+      "methods": ["GET"],
+      "cacheTtlSec": 86400
+    },
+    "osrm": {
+      "baseUrlEnv": "OSM_OSRM_URL",
+      "fallbackUrl": "https://router.project-osrm.org",
+      "methods": ["GET"],
+      "allowCustomBaseUrl": true,
+      "userAgent": "GE-Automotive-GlassExpense/2.0"
+    },
+    "photon": {
+      "baseUrlEnv": "OSM_PHOTON_URL",
+      "methods": ["GET"],
+      "allowCustomBaseUrl": true,
+      "userAgent": "GE-Automotive/2.0"
+    },
+    "nominatim": {
+      "baseUrl": "https://nominatim.openstreetmap.org",
+      "methods": ["GET"],
+      "userAgent": "GE-Automotive/2.0"
+    }
   },
   "permissions": [
     "jobs:read",
@@ -31,6 +56,8 @@
     "invoices:draft",
     "app_records:read_write",
     "tax:provide_mileage",
-    "ai:vision"
+    "ai:vision",
+    "camera",
+    "geolocation"
   ]
 }

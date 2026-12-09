@@ -1,32 +1,8 @@
 import type { GeAddonSdk, OcrResult } from '../types';
 import { isValidVinChecksum, normalizeVin } from './vin';
 
-async function fileToResizedBase64(file: File | Blob, maxDim = 1400): Promise<{ base64: string; mimeType: string }> {
-  const imgUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = reject;
-      el.src = imgUrl;
-    });
-    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(img.width * scale));
-    canvas.height = Math.max(1, Math.round(img.height * scale));
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas unavailable');
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
-    return { base64: dataUrl.split(',')[1] || '', mimeType: 'image/jpeg' };
-  } finally {
-    URL.revokeObjectURL(imgUrl);
-  }
-}
-
 function extractFromRawText(text: string): Omit<OcrResult, 'source'> {
   const upper = text.toUpperCase();
-  // Try to locate a 17-char VIN candidate (prefer one with a valid check digit)
   const tokens = upper.replace(/[^A-Z0-9\s-]/g, ' ').split(/\s+/);
   let vin = '';
   for (const t of tokens) {
@@ -36,7 +12,6 @@ function extractFromRawText(text: string): Omit<OcrResult, 'source'> {
       if (!vin) vin = clean;
     }
   }
-  // License plate heuristic: 5–8 alphanumeric chars (not the VIN, not pure digits unless 6–7)
   let plate = '';
   for (const t of tokens) {
     const clean = t.replace(/[^A-Z0-9-]/g, '');
@@ -45,7 +20,6 @@ function extractFromRawText(text: string): Omit<OcrResult, 'source'> {
       break;
     }
   }
-  // Odometer heuristic: 4–6 digit number
   const odoMatch = upper.match(/\b(\d{4,6})\b/);
   return {
     vin,
@@ -82,33 +56,45 @@ async function fileToResizedBlob(file: File | Blob, maxDim = 1600): Promise<Blob
 }
 
 /**
- * Primary: AI Vision via `/api/addons/automotive/ocr` using the user's GE BYOK AI settings (unless user selected local Tesseract).
- * Fallback: On-device Tesseract.js via `sdk.ai.ocrTextLocal(file)`.
+ * Primary: Host-executed AI Vision via `sdk.ai.vision()` (addon never sees the user's API key; skipped when local Tesseract is selected).
+ * Fallback: On-device Tesseract.js via `sdk.ai.ocrTextLocal()`.
  */
 export async function scanVehicleImage(
   sdk: GeAddonSdk,
   file: File | Blob,
   target?: 'vin' | 'plate' | 'odometer' | 'any',
 ): Promise<OcrResult> {
-  // 1. Try AI Vision first if configured AND user has not explicitly selected on-device Tesseract
+  const prepared = await fileToResizedBlob(file, 1600);
+
+  // 1. Try AI Vision via host SDK if configured AND user did not select on-device Tesseract
   try {
     const profile = await sdk.ai.getSettings();
-    if (!profile?.use_on_device_ai && profile?.api_key && profile?.base_url) {
-      const { base64, mimeType } = await fileToResizedBase64(file);
-      const res = await sdk.addonFetch<OcrResult>('ocr', {
-        method: 'POST',
-        body: { imageBase64: base64, mimeType, target: target || 'any', profile },
-      });
-      if (res && (res.vin || res.license_plate || res.odometer)) {
-        return { ...res, source: 'ai_vision' };
-      }
+    const canUseCloud = !profile?.use_on_device_ai && (profile?.configured || Boolean(profile?.api_key));
+    if (canUseCloud) {
+      const prompt = [
+        'You are an automotive technician OCR assistant. Extract vehicle identifiers from this photo.',
+        target ? `Focus specifically on: ${String(target).slice(0, 40)}.` : '',
+        'Return ONLY a JSON object with optional string keys: "vin" (17-char uppercase, no I/O/Q), "license_plate" (uppercase alphanumeric), "state" (2-letter US state if visible), "odometer" (digits only). Omit keys you cannot read clearly.',
+      ].filter(Boolean).join(' ');
+      const res = await sdk.ai.vision({ image: prepared, prompt, json: true });
+      const cleaned = String(res?.content || '{}').replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+      const parsed = JSON.parse(cleaned);
+      const out: OcrResult = {
+        source: 'ai_vision',
+        vin: typeof parsed.vin === 'string' ? parsed.vin.toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, '').slice(0, 17) : '',
+        license_plate: typeof parsed.license_plate === 'string' ? parsed.license_plate.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12) : '',
+        state: typeof parsed.state === 'string' ? parsed.state.toUpperCase().slice(0, 2) : '',
+        odometer: typeof parsed.odometer === 'string' || typeof parsed.odometer === 'number'
+          ? String(parsed.odometer).replace(/[^0-9]/g, '').slice(0, 7)
+          : '',
+      };
+      if (out.vin || out.license_plate || out.odometer) return out;
     }
   } catch {
     // Fall through cleanly to local Tesseract
   }
 
-  // 2. Local Tesseract.js (resize large mobile camera photos to JPEG first for fast, reliable on-device OCR)
-  const prepared = await fileToResizedBlob(file, 1600);
+  // 2. Local on-device Tesseract.js
   const rawText = await sdk.ai.ocrTextLocal(prepared);
   return {
     source: 'tesseract',

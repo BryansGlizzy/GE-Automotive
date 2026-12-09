@@ -9,29 +9,9 @@ import { fileURLToPath } from 'url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pack = process.argv.includes('--pack');
 
-// Plugin that maps `import React from 'react'` to GlassExpense's shared React runtime
-// so prebuilt runtime addons never ship a duplicate React instance.
-const geReactPlugin = {
-  name: 'ge-shared-react',
-  setup(build) {
-    build.onResolve({ filter: /^react$/ }, () => ({ path: 'react', namespace: 'ge-react' }));
-    build.onLoad({ filter: /.*/, namespace: 'ge-react' }, () => ({
-      contents: `
-        const R = globalThis.__GE_ADDON_RUNTIME__?.React;
-        if (!R) throw new Error('GlassExpense React runtime not available');
-        export default R;
-        export const {
-          useState, useEffect, useMemo, useCallback, useRef, useContext, createContext,
-          Fragment, createElement, memo, forwardRef
-        } = R;
-      `,
-      loader: 'js',
-    }));
-  },
-};
-
+// Clean legacy dist/server (sandboxed v2 addons use declarative proxies in ge-addon.json with zero server JS).
+fs.rmSync(path.join(ROOT, 'dist/server'), { recursive: true, force: true });
 fs.mkdirSync(path.join(ROOT, 'dist/client'), { recursive: true });
-fs.mkdirSync(path.join(ROOT, 'dist/server'), { recursive: true });
 
 await esbuild.build({
   entryPoints: [path.join(ROOT, 'src/index.tsx')],
@@ -40,24 +20,14 @@ await esbuild.build({
   format: 'esm',
   platform: 'browser',
   target: ['es2022'],
-  jsx: 'transform',
-  jsxFactory: 'React.createElement',
-  jsxFragment: 'React.Fragment',
+  jsx: 'automatic',
   minify: true,
-  plugins: [geReactPlugin],
+  define: {
+    'process.env.NODE_ENV': '"production"',
+  },
 });
 
-await esbuild.build({
-  entryPoints: [path.join(ROOT, 'server/index.ts')],
-  outfile: path.join(ROOT, 'dist/server/index.js'),
-  bundle: true,
-  format: 'esm',
-  platform: 'node',
-  target: ['node20'],
-  packages: 'external',
-});
-
-console.log('✓ Built dist/client/index.js and dist/server/index.js');
+console.log('✓ Built sandboxed v2 dist/client/index.js (zero server code)');
 
 if (pack) {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'ge-addon.json'), 'utf8'));

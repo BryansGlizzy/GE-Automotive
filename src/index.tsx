@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
 import { injectLiquidGlassStyles } from './styles';
 import {
   JOB_STAGES,
@@ -145,6 +146,33 @@ export function App({ sdk }: { sdk: GeAddonSdk }) {
   useEffect(() => {
     void loadJobs();
     void loadFleet();
+    // Publish current-year business mileage declaratively to GlassExpense Tax Center
+    (async () => {
+      try {
+        const yr = new Date().getFullYear();
+        const [tripRecs, vehRecs] = await Promise.all([
+          sdk.records.list<MileageTripRecord>('user', sdk.user.id, 'mileage_trip'),
+          sdk.records.list<ServiceVehicleRecord>('user', sdk.user.id, 'service_vehicle'),
+        ]);
+        const yearTrips = tripRecs.filter(t => String(t.data.date || '').startsWith(`${yr}-`));
+        const businessMiles = Math.round(yearTrips.reduce((s, t) => s + (Number(t.data.miles) || 0), 0) * 10) / 10;
+        const byVeh = new Map<string, number>();
+        for (const t of yearTrips) {
+          const vid = t.data.vehicleId || 'default';
+          byVeh.set(vid, (byVeh.get(vid) || 0) + (Number(t.data.miles) || 0));
+        }
+        await sdk.tax?.setContribution(yr, {
+          businessMiles,
+          vehicles: vehRecs.map(v => ({
+            id: v.id,
+            name: v.data.name,
+            businessMiles: Math.round((byVeh.get(v.id) || 0) * 10) / 10,
+            businessUsePct: v.data.businessUsePct ?? 100,
+            linkedJobId: v.data.linkedLedgerId ?? null,
+          })),
+        });
+      } catch { /* non-blocking */ }
+    })();
   }, []);
 
   return (
@@ -153,14 +181,15 @@ export function App({ sdk }: { sdk: GeAddonSdk }) {
       <header className="fa-header">
         <div className="fa-container" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <img
-              src={`/addons/${sdk.addonId}/assets/icon-192.png`}
-              alt="GE Auto"
+            <div
               style={{
-                width: 36, height: 36, borderRadius: 10, display: 'block',
+                width: 36, height: 36, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: 'linear-gradient(135deg, #0a66ff, #0284c7)', color: '#ffffff',
                 boxShadow: '0 6px 16px -4px rgba(10, 102, 255, 0.35)',
               }}
-            />
+            >
+              <WrenchIcon size={18} />
+            </div>
             <div>
               <div style={{ fontWeight: 800, fontSize: 15, letterSpacing: '-0.02em', lineHeight: 1.1 }}>GE Auto</div>
               <div style={{ fontSize: 11, color: 'var(--fa-text-soft)', fontWeight: 500 }}>{sdk.user.username}</div>
@@ -261,4 +290,11 @@ export function App({ sdk }: { sdk: GeAddonSdk }) {
       </div>
     </div>
   );
+}
+
+/** Sandboxed v2 entrypoint: mounts GE-Automotive inside GlassExpense's opaque-origin iframe. */
+export function mount(container: HTMLElement, props: { sdk: GeAddonSdk }) {
+  const root = createRoot(container);
+  root.render(React.createElement(App, { sdk: props.sdk }));
+  return () => root.unmount();
 }

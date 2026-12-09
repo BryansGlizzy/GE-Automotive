@@ -1,4 +1,5 @@
 import type { GeAddonSdk, OsmSettingsRecord } from '../types';
+import { reverseGeocodeCoords } from './osm';
 
 export interface LocatedAddress {
   label: string;
@@ -9,7 +10,7 @@ export interface LocatedAddress {
 
 /**
  * Requests approximate device location via the browser Geolocation API and reverse-geocodes it
- * through GE-Automotive's `/api/addons/automotive/osm/reverse` endpoint (Photon → Nominatim → coords).
+ * through GlassExpense's SSRF-guarded declarative OSM proxies (Photon → Nominatim → coords).
  */
 export async function locateCurrentAddress(
   sdk: GeAddonSdk,
@@ -39,19 +40,5 @@ export async function locateCurrentAddress(
 
   const lat = pos.coords.latitude;
   const lon = pos.coords.longitude;
-  try {
-    const res = await sdk.addonFetch<LocatedAddress>('osm/reverse', {
-      method: 'POST',
-      body: {
-        lat,
-        lon,
-        photonUrl: osmSettings?.photonUrl || undefined,
-        allowPublicFallback: osmSettings?.allowPublicFallback ?? true,
-      },
-    });
-    if (res?.label) return res;
-  } catch {
-    // Fall back to coordinates if reverse geocoding is unreachable
-  }
-  return { label: `${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon, provider: 'coords' };
+  return reverseGeocodeCoords(sdk, lat, lon, osmSettings);
 }

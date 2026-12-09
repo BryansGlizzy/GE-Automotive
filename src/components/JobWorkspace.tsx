@@ -8,6 +8,7 @@ import {
 import { decodeVin, isValidVinFormat, normalizeVin } from '../lib/vin';
 import { scanVehicleImage } from '../lib/ocr';
 import { locateCurrentAddress } from '../lib/location';
+import { calculateDrivingRoute } from '../lib/osm';
 import { ArrowLeftIcon, CameraIcon, CheckIcon, MapPinIcon, NavigationIcon, PlusIcon, ScanIcon, SparklesIcon, TrashIcon } from './Icons';
 
 interface Props {
@@ -219,6 +220,20 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
         },
       });
       if (updated) onJobUpdated(updated);
+      const summary = [year.trim(), make.trim(), model.trim(), engine.trim()].filter(Boolean).join(' ');
+      const cleanVin = normalizeVin(vin);
+      const cleanPlate = plate.trim().toUpperCase();
+      const cleanOdo = odometer.replace(/[^0-9]/g, '');
+      void sdk.jobs.setAddonCard?.(job.id, {
+        title: 'GE Automotive',
+        subtitle: summary || 'Vehicle details recorded',
+        badges: [
+          ...(cleanVin ? [{ label: 'VIN', value: cleanVin }] : []),
+          ...(cleanPlate ? [{ label: 'Plate', value: cleanPlate }] : []),
+          ...(cleanOdo ? [{ label: 'Odometer', value: `${Number(cleanOdo).toLocaleString()} mi` }] : []),
+        ],
+        actionLabel: 'Open in GE Auto',
+      }).catch(() => {});
       setBanner({ kind: 'ok', text: 'Vehicle info synced to GlassExpense job & invoicing.' });
     } catch (e: any) {
       setBanner({ kind: 'err', text: e?.message || 'Failed to save vehicle details' });
@@ -347,15 +362,10 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
     setBusy('Calculating road distance (OSM)…');
     setBanner(null);
     try {
-      const res = await sdk.addonFetch<{ oneWayMiles: number; roundTripMiles: number; oneWayMinutes: number; provider: string }>('osm/route', {
-        method: 'POST',
-        body: {
-          fromAddress: tripStart.trim(),
-          toAddress: tripDest.trim(),
-          osrmUrl: osmSettings.osrmUrl || undefined,
-          photonUrl: osmSettings.photonUrl || undefined,
-          allowPublicFallback: osmSettings.allowPublicFallback !== false,
-        },
+      const res = await calculateDrivingRoute(sdk, {
+        fromAddress: tripStart.trim(),
+        toAddress: tripDest.trim(),
+        osmSettings,
       });
       setTripOneWay(String(res.oneWayMiles));
       setTripEstMin(res.oneWayMinutes);

@@ -4,6 +4,7 @@ import type {
 } from '../types';
 import { DownloadIcon, MapPinIcon, NavigationIcon, PlusIcon, SettingsIcon, TrashIcon } from './Icons';
 import { locateCurrentAddress } from '../lib/location';
+import { calculateDrivingRoute, geocodeAddress, getOsmEnv } from '../lib/osm';
 
 interface Props {
   sdk: GeAddonSdk;
@@ -60,9 +61,28 @@ export default function TripsView({ sdk, jobs, vehicles, prefillJob, onClearPref
       const [tripRecs, osmRecs, cfg] = await Promise.all([
         sdk.records.list<MileageTripRecord>('user', sdk.user.id, 'mileage_trip'),
         sdk.records.list<OsmSettingsRecord>('user', sdk.user.id, 'osm_settings'),
-        sdk.addonFetch<{ osrmUrl: string; photonUrl: string; region: string }>('osm/config').catch(() => ({ osrmUrl: '', photonUrl: '', region: 'Virginia' })),
+        getOsmEnv(sdk),
       ]);
       setTrips(tripRecs.sort((a, b) => b.data.date.localeCompare(a.data.date)));
+      // Keep GlassExpense Tax Center declaratively synced with this year's mileage
+      const yr = new Date().getFullYear();
+      const yearTrips = tripRecs.filter(t => String(t.data.date || '').startsWith(`${yr}-`));
+      const miles = Math.round(yearTrips.reduce((s, t) => s + (Number(t.data.miles) || 0), 0) * 10) / 10;
+      const byVeh = new Map<string, number>();
+      for (const t of yearTrips) {
+        const vid = t.data.vehicleId || 'default';
+        byVeh.set(vid, (byVeh.get(vid) || 0) + (Number(t.data.miles) || 0));
+      }
+      void sdk.tax?.setContribution(yr, {
+        businessMiles: miles,
+        vehicles: vehicles.map(v => ({
+          id: v.id,
+          name: v.data.name,
+          businessMiles: Math.round((byVeh.get(v.id) || 0) * 10) / 10,
+          businessUsePct: v.data.businessUsePct ?? 100,
+          linkedJobId: v.data.linkedLedgerId ?? null,
+        })),
+      }).catch(() => {});
       setEnvOsm(cfg);
       if (osmRecs[0]) {
         setOsmRecId(osmRecs[0].id);
@@ -105,14 +125,7 @@ export default function TripsView({ sdk, jobs, vehicles, prefillJob, onClearPref
     }
     debounceRef.current = setTimeout(async () => {
       try {
-        const res = await sdk.addonFetch<{ results: Array<{ label: string; lat: number; lon: number }> }>('osm/geocode', {
-          method: 'POST',
-          body: {
-            query,
-            photonUrl: osmSettings.photonUrl || undefined,
-            allowPublicFallback: osmSettings.allowPublicFallback,
-          },
-        });
+        const res = await geocodeAddress(sdk, query, osmSettings);
         if (which === 'start') setStartSuggestions(res.results || []);
         else setDestSuggestions(res.results || []);
       } catch {
@@ -131,20 +144,10 @@ export default function TripsView({ sdk, jobs, vehicles, prefillJob, onClearPref
     setStartSuggestions([]);
     setDestSuggestions([]);
     try {
-      const res = await sdk.addonFetch<{
-        oneWayMiles: number;
-        roundTripMiles: number;
-        oneWayMinutes: number;
-        provider: string;
-      }>('osm/route', {
-        method: 'POST',
-        body: {
-          fromAddress: startAddr.trim(),
-          toAddress: destAddr.trim(),
-          osrmUrl: osmSettings.osrmUrl || undefined,
-          photonUrl: osmSettings.photonUrl || undefined,
-          allowPublicFallback: osmSettings.allowPublicFallback,
-        },
+      const res = await calculateDrivingRoute(sdk, {
+        fromAddress: startAddr.trim(),
+        toAddress: destAddr.trim(),
+        osmSettings,
       });
       setOneWayMiles(String(res.oneWayMiles));
       setEstMinutes(res.oneWayMinutes);

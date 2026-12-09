@@ -32,10 +32,43 @@ export function isValidVinChecksum(vin: string): boolean {
   return clean[8] === expected;
 }
 
+function pick(obj: Record<string, any>, key: string): string {
+  const v = obj?.[key];
+  if (typeof v !== 'string') return '';
+  const t = v.trim();
+  return t && t.toLowerCase() !== 'not applicable' ? t : '';
+}
+
+function formatEngine(r: Record<string, any>): string {
+  const disp = pick(r, 'DisplacementL');
+  const cyl = pick(r, 'EngineCylinders');
+  const cfg = pick(r, 'EngineConfiguration');
+  const fuel = pick(r, 'FuelTypePrimary');
+  const parts: string[] = [];
+  if (disp) parts.push(`${Number(disp).toFixed(1)}L`);
+  if (cyl) parts.push(cfg && /v/i.test(cfg) ? `V${cyl}` : `${cyl}-Cyl`);
+  if (fuel && !/gasoline/i.test(fuel)) parts.push(fuel);
+  return parts.join(' ');
+}
+
 export async function decodeVin(sdk: GeAddonSdk, rawVin: string): Promise<DecodedVin> {
   const vin = normalizeVin(rawVin);
   if (!VIN_RE.test(vin)) {
     throw new Error('VIN must be 17 characters (letters/numbers, no I, O, or Q).');
   }
-  return sdk.addonFetch<DecodedVin>(`vin/${encodeURIComponent(vin)}`);
+  const json: any = await sdk.proxyFetch('nhtsa', `vehicles/DecodeVinValuesExtended/${encodeURIComponent(vin)}`, {
+    query: { format: 'json' },
+  });
+  const r = json?.Results?.[0] || {};
+  return {
+    vin,
+    year: pick(r, 'ModelYear'),
+    make: pick(r, 'Make'),
+    model: pick(r, 'Model'),
+    trim: pick(r, 'Trim'),
+    engine: formatEngine(r),
+    bodyClass: pick(r, 'BodyClass'),
+    driveType: pick(r, 'DriveType'),
+    fuelType: pick(r, 'FuelTypePrimary'),
+  };
 }

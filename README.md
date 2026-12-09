@@ -1,6 +1,6 @@
-# GE Automotive (GlassExpense Addon)
+# GE Automotive (GlassExpense Sandboxed v2 Addon)
 
-Mobile-first **Apple-style Liquid Glass** PWA (light-mode first with dark-mode toggle) that mounts inside **GlassExpense** at `/apps/automotive` and installs on iOS/Android as its own standalone PWA.
+Mobile-first **Apple-style Liquid Glass** PWA (light-mode first with dark-mode toggle) that runs inside GlassExpense's **opaque-origin iframe sandbox** at `/apps/automotive` (or `/apps/u/<token>` for personal user installs) with **zero server-side JS** — using GlassExpense's declarative SSRF-guarded proxies for NHTSA & OpenStreetMap and `sdk.ai.vision()` for private BYOK Vision OCR.
 
 ## Features
 - **Jobs & Dispatch:** Active GlassExpense Jobs with status stages (`Scheduled → En Route → Diagnosing → In Progress → Completed`), one-tap Maps navigation, and an **In-Job Trip & Booking Dispatch** pane pulling customer address, vehicle, services, parts policy, and preferred window directly from GE intake.

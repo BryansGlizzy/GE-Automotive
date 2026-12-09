@@ -207,6 +207,7 @@ export interface GeAddonSdk {
     get: (jobId: string) => Promise<JobView | null>;
     updateIntake: (jobId: string, patch: { vehicle?: Record<string, string>; fields?: Record<string, string> }) => Promise<JobView | null>;
     appendEstimateItems: (jobId: string, items: Array<{ description: string; quantity: number; unitPrice: number; kind?: 'labor' | 'materials' | 'fee' | 'custom' }>) => Promise<{ invoiceId: string }>;
+    setAddonCard: (jobId: string, card: { title: string; subtitle?: string; badges?: Array<{ label: string; value: string }>; actionLabel?: string } | null) => Promise<void>;
   };
   attachments: {
     list: (jobId: string, opts?: { appOnly?: boolean }) => Promise<JobAttachmentView[]>;
@@ -228,8 +229,21 @@ export interface GeAddonSdk {
     listAssignments: (orgId: string, jobId?: string) => Promise<any[]>;
   };
   ai: {
-    getSettings: () => Promise<{ api_key?: string; base_url?: string; model?: string; use_on_device_ai?: boolean } | null>;
+    getSettings: () => Promise<{ configured?: boolean; api_key?: string; base_url?: string; model?: string; use_on_device_ai?: boolean } | null>;
+    vision: (input: { image: File | Blob; prompt: string; json?: boolean }) => Promise<{ content: string }>;
     ocrTextLocal: (file: File | Blob) => Promise<string>;
   };
+  tax: {
+    setContribution: (taxYear: number, data: {
+      businessMiles?: number;
+      vehicles?: Array<{ id: string; name: string; businessMiles: number; businessUsePct: number; linkedJobId?: string | null }>;
+    }) => Promise<void>;
+  };
+  proxyFetch: <T = any>(
+    proxyName: string,
+    subpath?: string,
+    init?: { method?: 'GET' | 'POST'; query?: Record<string, string | number | boolean | undefined>; body?: any; overrideBaseUrl?: string },
+  ) => Promise<T>;
+  getProxyEnv: () => Promise<{ osrmConfigured: boolean; photonConfigured: boolean; osrmUrl: string; photonUrl: string; region: string }>;
   addonFetch: <T = any>(subpath: string, init?: { method?: string; body?: any }) => Promise<T>;
 }
