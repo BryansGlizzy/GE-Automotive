@@ -1,52 +1,255 @@
-# GE Automotive (GlassExpense Sandboxed v2 Addon)
+# GE Automotive — GlassExpense Sandboxed v2 Addon (Reference Template)
 
-Mobile-first **Apple-style Liquid Glass** PWA (light-mode first with dark-mode toggle) that runs inside GlassExpense's **opaque-origin iframe sandbox** at `/apps/automotive` (or `/apps/u/<token>` for personal user installs) with **zero server-side JS** — using GlassExpense's declarative SSRF-guarded proxies for NHTSA & OpenStreetMap and `sdk.ai.vision()` for private BYOK Vision OCR.
+Mobile-first **Apple-style Liquid Glass** PWA (light-mode first with dark-mode toggle) that runs inside GlassExpense's **opaque-origin iframe sandbox (`sandbox: 2`)** at `/apps/automotive` (global install) or `/apps/u/<installToken>` (per-user personal install) with **zero server-side Node.js code**.
 
-## Features
-- **Jobs & Dispatch:** Active GlassExpense Jobs with status stages (`Scheduled → En Route → Diagnosing → In Progress → Completed`), one-tap Maps navigation, and an **In-Job Trip & Booking Dispatch** pane pulling customer address, vehicle, services, parts policy, and preferred window directly from GE intake.
-- **VIN / License Plate / Odometer OCR + NHTSA Decode:** AI Vision primary (via GlassExpense BYOK AI settings) with local `tesseract.js` fallback and free **NHTSA vPIC** VIN decoding, syncing straight into GE `JobBlob.intake` and Invoicing 2.0.
-- **Encrypted Job Photos:** Multi-photo capture (`VIN`, `Plate`, `Before`, `During`, `After`, `Diagnostic`) encrypted client-side with `jobKey` via `job_attachments`, and selectable directly inside GlassExpense's Invoicing 2.0 preview, print view, and PDF/email exports.
-- **Parts & Labor → GE Estimate Draft:** Logs parts (creating GE Job expenses with optional receipt photos) and labor hours directly into GE's Invoicing 2.0 Estimate draft.
-- **Point-to-Point Mileage (Self-Hosted OpenStreetMap):** Regional **OSRM** + **Photon** Docker stack with automatic US/Google Maps address abbreviation expansion, one-tap **My Location** approximate self-locate (reverse geocoded via Photon/Nominatim), saved starting presets, One-Way/Round-Trip toggle, and IRS CSV export.
-- **Multi-Vehicle Fleet & Tax Center Sync:** 1-to-N service vehicles linked 1-to-1 with GE Vehicle Expense ledgers, Fuel Fill-ups (gallons, \$/gal, MPG, receipt), Maintenance records, Fleet CSV export, and automatic Schedule C mileage & Part IV sync into GlassExpense's Tax Center.
+> **Developer Note:** GE Automotive is the **official reference template** for building third-party GlassExpense v2 addons. Fork or clone this repo to build your own vertical PWA (HVAC, plumbing, photography, consulting, fleet, field service, etc.) on top of GlassExpense's zero-knowledge E2EE vault, invoicing, attachments, and tax engine.
 
 ---
 
-## Two Ways to Install in GlassExpense
+## Features
+- **Jobs & Dispatch:** Active GlassExpense Jobs with status stages (`Scheduled → En Route → Diagnosing → In Progress → Completed`), one-tap Maps navigation, declarative summary cards published back onto GlassExpense Job pages (`sdk.jobs.setAddonCard`), and an **In-Job Trip & Booking Dispatch** pane pulling intake data directly from GlassExpense.
+- **VIN / License Plate / Odometer OCR + NHTSA Decode:** Private BYOK AI Vision via `sdk.ai.vision()` (addon never sees the user's raw `ai_api_key`), on-device `tesseract.js` fallback via `sdk.ai.ocrTextLocal()`, and free **NHTSA vPIC** VIN decoding via a declarative SSRF-guarded proxy (`sdk.proxyFetch('nhtsa', ...)`).
+- **Encrypted Job Photos:** Multi-photo capture (`VIN`, `Plate`, `Before`, `During`, `After`, `Diagnostic`) encrypted client-side with each job's E2EE key via `sdk.attachments.upload()`, automatically surfaced in GlassExpense's **Assets**, **Job Media**, and **Invoicing 2.0** PDF/email exports.
+- **Parts & Labor → GE Estimate Draft:** Logs parts (creating encrypted expenses with optional receipt photos via `sdk.expenses.create()`) and appends labor/parts lines directly to Invoicing 2.0 Estimate drafts (`sdk.jobs.appendEstimateItems()`).
+- **Point-to-Point Mileage (Self-Hosted OpenStreetMap):** Regional **OSRM** + **Photon** Docker stack via declarative proxies, US address abbreviation expansion, one-tap **My Location** via host-proxied `sdk.location.getCurrentPosition()` (works natively on iOS Safari), saved starting presets, One-Way/Round-Trip toggle, and IRS CSV export.
+- **Multi-Vehicle Fleet & Tax Center Sync:** 1-to-N service vehicles linked 1-to-1 with GlassExpense ledgers, fuel fill-ups, maintenance records, CSV export, and declarative Schedule C / Part IV mileage sync via `sdk.tax.setContribution()`.
 
-### Option 1: Prebuilt Runtime Release (Recommended for Production / Docker)
-No Node toolchain or GlassExpense rebuild required!
-1. Go to the [Releases](https://github.com/BryansGlizzy/GE-Automotive/releases) page and copy the `.tar.gz` URL (and optional SHA-256 from `.sha256`).
-2. In GlassExpense, open **Settings → Apps & Addons → Install Prebuilt Addon**, paste the URL + SHA-256, and click **Install Addon**.
-   - Or via CLI inside `glassexpense`:
-     ```bash
-     npm run addon:install -- https://github.com/BryansGlizzy/GE-Automotive/releases/download/v0.1.0/ge-automotive-v0.1.0.tar.gz <sha256>
-     ```
+---
 
-### Option 2: Build from Source (Development / Customization)
+## Installing in GlassExpense
+
+### Option 1: Prebuilt GitHub Release (Recommended — No Rebuild Needed)
+1. In GlassExpense, open **Settings → Apps & Add-ons → Install Addon**.
+2. Paste either:
+   - The GitHub repo shorthand: `BryansGlizzy/GE-Automotive` (auto-resolves the latest GitHub Release & `.sha256`), **or**
+   - A direct `.tar.gz` release URL from the [Releases](https://github.com/BryansGlizzy/GE-Automotive/releases) page.
+3. Review the **Pre-Install Security Check** modal (sandbox tier, requested permissions, declared outbound proxies, SHA-256 checksum), choose **Global** (admin) or **Personal** (per-user, if allowed in Admin Portal), and click **Approve & Install**.
+4. Future releases update in 1 click via **Check Updates → Update** (any newly added permissions or proxies trigger a diff approval modal).
+
+### Option 2: Local Development (From Source)
 ```bash
 git clone https://github.com/BryansGlizzy/GE-Automotive.git
 cd GE-Automotive
 npm install
-npm run build            # compiles dist/client/index.js & dist/server/index.js
+npm run build            # bundles self-contained dist/client/index.js (zero server code)
 ```
-Then point `glassexpense/.env` at the folder:
+Point `glassexpense/.env` at your local checkout and restart GlassExpense:
 ```env
 GE_LOCAL_ADDONS=/path/to/GE-Automotive
+# Optional self-hosted OSM endpoints (auto-allowlisted by GlassExpense's proxy SSRF guard):
 OSM_OSRM_URL=http://localhost:5050
 OSM_PHOTON_URL=http://localhost:2322
+OSM_REGION=Virginia
 ```
 
 ---
 
-## Publishing a New Release (Automated via GitHub Actions)
-1. Bump `"version"` in `ge-addon.json` and `package.json`.
-2. Commit & push to `main`, then push a matching version tag:
+## Building Your Own GlassExpense v2 Addon (Template Guide)
+
+### 1. Security Model (`sandbox: 2`)
+GlassExpense v2 addons are **client-only bundles** that execute inside a dedicated opaque-origin iframe (`GET /addons/__sandbox__`):
+- **Iframe flags:** `sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"` (**no** `allow-same-origin`).
+- **Strict HTTP CSP:** `default-src 'none'; script-src 'sha256-...' blob:; style-src 'unsafe-inline'; img-src blob: data: <host>; font-src data:; connect-src 'none'; frame-ancestors 'self'`.
+- **Zero secret exposure:** Addons cannot read GlassExpense's DOM, `localStorage`, `sessionStorage`, cookies, JWT session token, E2EE `master_key`, or raw `ai_api_key`.
+- **Zero arbitrary server code:** Server-side Node.js code (`entry.server`) is **disabled by default** (`ADDON_ALLOW_SERVER_CODE=false`) and strictly forbidden for per-user installs. External APIs go through **declarative proxies** in `ge-addon.json`.
+- **Permission-enforced RPC bridge:** Every `sdk.*` call crosses `postMessage` (with zero-copy `ArrayBuffer` transfers for binary files/photos) and is verified against your manifest's `permissions` list on the host before execution.
+
+---
+
+### 2. Repository & Package Layout
+```text
+my-addon/
+├── ge-addon.json              # Manifest: id, version, sandbox: 2, pwa, entry, proxies, permissions
+├── package.json               # Bundle React/UI deps directly into dist/client/index.js
+├── scripts/
+│   └── build.mjs              # esbuild script (outputs dist/client/index.js + --pack tarball)
+├── assets/
+│   ├── icon-192.png           # Required PNG for iOS & Android Home Screen install
+│   ├── icon-512.png           # Required PNG for splash screen & maskable icon
+│   └── icon.svg               # Optional vector favicon
+├── src/
+│   ├── index.tsx              # Exports mount(container, { sdk, addon, subpath })
+│   ├── types.ts               # GeAddonSdk TypeScript contract & addon record types
+│   ├── lib/                   # Pure client helpers (proxy calls, OCR, host geolocation)
+│   └── components/            # UI views
+└── .github/workflows/
+    └── release.yml            # Builds & publishes <id>-vX.Y.Z.tar.gz + .sha256 on git tag push
+```
+
+> **Tarball Safety Rules:** GlassExpense inspects every `.tar.gz` before extraction and **rejects** symlinks, hardlinks, FIFOs, device nodes, or `..` path traversal entries. Package only `ge-addon.json`, `dist/client/`, and `assets/` (see [`scripts/build.mjs`](./scripts/build.mjs)).
+
+---
+
+### 3. Manifest (`ge-addon.json`)
+```json
+{
+  "id": "my-addon",
+  "name": "My Addon",
+  "shortName": "My App",
+  "version": "0.1.0",
+  "sandbox": 2,
+  "repository": "owner/my-addon",
+  "description": "Short description shown in GlassExpense Settings & Apps drawer.",
+  "minGeVersion": "2.2.0",
+  "routePrefix": "/apps/my-addon",
+  "pwa": {
+    "themeColor": "#f3f6fb",
+    "backgroundColor": "#f3f6fb",
+    "description": "Installable standalone PWA description.",
+    "icons": [
+      { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+      { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+      { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+      { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    ]
+  },
+  "entry": {
+    "client": "dist/client/index.js"
+  },
+  "proxies": {
+    "my_api": {
+      "baseUrl": "https://api.example.com/v1",
+      "methods": ["GET"],
+      "cacheTtlSec": 3600
+    }
+  },
+  "permissions": [
+    "jobs:read",
+    "app_records:read_write"
+  ]
+}
+```
+
+#### Manifest Field Rules
+- `id`: lowercase `^[a-z0-9][a-z0-9_-]{0,31}$` (also used as your namespace in `app_records` and `job_attachments`).
+- `shortName`: keep ≤ 12 characters (displayed under the iOS/Android Home Screen icon).
+- `sandbox`: always set `2` for modern addons (required for per-user installs).
+- `repository`: `"owner/repo"` enables 1-click **Check Updates** & automatic `.sha256` verification in GlassExpense.
+- `entry.client`: relative path to your bundled ESM module (`dist/client/index.js`). Omit `entry.server`.
+
+---
+
+### 4. Permissions Reference
+
+Declare **only** the permissions your addon actually uses. Users inspect this list before installing, and adding a new permission in a future version triggers an explicit re-approval prompt during updates. Calling an SDK method without its required permission throws an immediate runtime error on the host.
+
+| Permission | SDK Methods / Capabilities Unlocked | Notes |
+| :--- | :--- | :--- |
+| `jobs:read` | `sdk.jobs.list()`, `sdk.jobs.get(jobId)` | Read decrypted job metadata, notes, and parsed `intake`. |
+| `jobs:write_intake` | `sdk.jobs.updateIntake(jobId, { vehicle, fields })` | Merges structured intake fields into `JobBlob.intake` (never wipes notes or existing fields). |
+| `jobs:attachments` | `sdk.attachments.list()`, `.upload()`, `.downloadBlobUrl()`, `.remove()` | Also grants `camera` iframe feature; uploaded photos encrypt under `jobKey` and appear in GE **Assets**, **Job Media**, and **Invoicing 2.0**. |
+| `expenses:write` | `sdk.expenses.create(jobId, input)` | Creates encrypted expenses/income entries with optional encrypted receipt photo. |
+| `invoices:draft` | `sdk.jobs.appendEstimateItems(jobId, items)` | Appends labor/parts/fee lines into the job's Invoicing 2.0 Estimate draft (applying the user's settings). |
+| `app_records:read_write` | `sdk.records.list()`, `.put()`, `.remove()`, `sdk.jobs.setAddonCard()` | Encrypted JSON KV storage in `app_records` strictly namespaced to your `addonId` (`scopeType`: `'user' \| 'job' \| 'org'`). |
+| `orgs:read` | `sdk.orgs.list()`, `.listMembers(orgId)`, `.listAssignments(orgId, jobId?)` | Read organization teams and job assignments. |
+| `tax:provide_mileage` | `sdk.tax.setContribution(taxYear, data)` | Publishes declarative encrypted mileage/vehicle totals read natively by GlassExpense's **Tax Center**. Also permits `sdk.location.getCurrentPosition()`. |
+| `ai:vision` | `sdk.ai.getSettings()`, `sdk.ai.vision({ image, prompt, json })`, `sdk.ai.ocrTextLocal(file)` | Runs multimodal AI Vision via GlassExpense's host relay without exposing the user's `ai_api_key`, plus self-hosted on-device `tesseract.js` OCR. |
+| `camera` | Delegates `allow="camera"` on the sandbox iframe | Declare alongside `jobs:attachments` / `ai:vision` when capturing photos. |
+| `geolocation` | `sdk.location.getCurrentPosition(opts)` + `allow="geolocation"` | Runs Geolocation on the top-level host origin so iOS Safari site permissions work seamlessly inside the sandbox iframe. |
+
+---
+
+### 5. Declarative Outbound Proxies (`manifest.proxies`)
+
+Because the sandbox iframe enforces `connect-src 'none'`, **all external HTTP requests** must be declared under `proxies` in `ge-addon.json` and called via `sdk.proxyFetch(proxyName, subpath, init)`.
+
+GlassExpense's server proxy enforces:
+- **Strict SSRF protection:** Public hosts must use `https://`, contain no embedded credentials, reject redirects (`redirect: 'error'`), and resolve only to public IPs.
+- **Self-hosted LAN/localhost services:** Plain `http://` and private IPs are allowed **only** when explicitly allowlisted in the server's `.env` (`ADDON_ALLOWED_LOCAL_HOSTS`, which auto-includes `OSM_OSRM_URL` and `OSM_PHOTON_URL`).
+- **Safe env binding:** `baseUrlEnv` may only reference operator-approved non-secret variables (`OSM_OSRM_URL`, `OSM_PHOTON_URL`) — secret variables like `JWT_SECRET` or `SMTP_PASS` are strictly rejected.
+- **5 MB response cap & rate limiting** (120 req/min per user/addon).
+
+| Proxy Rule Property | Type | Description |
+| :--- | :--- | :--- |
+| `baseUrl` | `string` | Fixed HTTPS origin + optional base path (e.g. `"https://vpic.nhtsa.dot.gov/api"`). |
+| `baseUrlEnv` | `string` | Safe operator `.env` key providing the base URL (`"OSM_OSRM_URL"` or `"OSM_PHOTON_URL"`). |
+| `fallbackUrl` | `string` | Fallback HTTPS URL used when `baseUrlEnv` is unset. |
+| `methods` | `('GET' \| 'POST')[]` | Allowed HTTP methods (defaults to `["GET"]`). |
+| `cacheTtlSec` | `number` | Optional in-memory `GET` response cache TTL in seconds (max `86400`). |
+| `allowCustomBaseUrl` | `boolean` | Allows user-supplied override URL via `overrideBaseUrl` (still SSRF-checked against HTTPS/public or `ADDON_ALLOWED_LOCAL_HOSTS`). |
+| `userAgent` | `string` | Optional custom `User-Agent` header sent upstream. |
+
+Example call from client code:
+```ts
+const decoded = await sdk.proxyFetch('nhtsa', `vehicles/DecodeVinValuesExtended/${vin}`, {
+  query: { format: 'json' },
+});
+```
+
+---
+
+### 6. Client Entrypoint (`src/index.tsx`) & `GeAddonSdk`
+
+Bundle React (or your UI library of choice) directly into `dist/client/index.js` as a self-contained ESM bundle (`format: 'esm'`, `bundle: true` — see [`scripts/build.mjs`](./scripts/build.mjs)) and export `mount(container, { sdk, addon, subpath })`:
+
+```tsx
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import type { GeAddonSdk } from './types';
+
+export function App({ sdk }: { sdk: GeAddonSdk }) {
+  return (
+    <header>
+      {/* Addon icon & Back-to-GlassExpense button (inlined as data: URLs by host) */}
+      <img src={sdk.host?.addonIconUrl} alt="My Addon" width={36} height={36} />
+      <a href={sdk.host?.homeUrl || '/dashboard'} title="Back to GlassExpense">
+        <img src={sdk.host?.iconUrl} alt="GlassExpense" width={20} height={20} />
+      </a>
+    </header>
+  );
+}
+
+export function mount(container: HTMLElement, props: { sdk: GeAddonSdk; addon?: any; subpath?: string }) {
+  const root = createRoot(container);
+  root.render(<App sdk={props.sdk} />);
+  return () => root.unmount();
+}
+
+export default { App, mount };
+```
+
+#### Complete `GeAddonSdk` Surface
+- `sdk.addonId`, `sdk.user` (`{ id, username }`)
+- `sdk.host` — `{ name, homeUrl, iconUrl, addonIconUrl }` (`iconUrl` and `addonIconUrl` are pre-inlined as `data:` URLs by the host so they always render inside the opaque-origin iframe, even offline; relative `<a href="/...">` links are automatically intercepted to navigate GlassExpense cleanly)
+- `sdk.jobs` — `list()`, `get(jobId)`, `updateIntake(jobId, patch)`, `appendEstimateItems(jobId, items)`, `setAddonCard(jobId, card)`
+- `sdk.attachments` — `list(jobId, opts?)`, `upload(jobId, file, opts?)`, `downloadBlobUrl(jobId, attachment)`, `remove(jobId, attachmentId)`
+- `sdk.records` — `list(scopeType, scopeId, recordType?)`, `put({ id?, scopeType, scopeId, recordType, data })`, `remove(id)`
+- `sdk.expenses` — `create(jobId, { amount, description, entry_type?, date?, tagIds?, receiptFile? })`
+- `sdk.orgs` — `list()`, `listMembers(orgId)`, `listAssignments(orgId, jobId?)`
+- `sdk.ai` — `getSettings()`, `vision({ image, prompt, json? })`, `ocrTextLocal(file)`
+- `sdk.tax` — `setContribution(taxYear, { businessMiles?, vehicles? })`
+- `sdk.location` — `getCurrentPosition({ enableHighAccuracy?, timeout?, maximumAge? })`
+- `sdk.proxyFetch(proxyName, subpath?, init?)` & `sdk.getProxyEnv()`
+
+---
+
+### 7. Standalone Mobile PWA & Sandbox Gotchas (Learn from Our Production Fixes!)
+
+1. **Always use `sdk.location.getCurrentPosition()` for geolocation:** iOS Safari/WebKit rejects `navigator.geolocation` inside opaque-origin iframes even when site permissions are enabled. `sdk.location.getCurrentPosition()` executes on the top-level GlassExpense origin so Safari's permission grant applies cleanly.
+2. **Always use `sdk.host.iconUrl` and `sdk.host.addonIconUrl` for header icons:** Relative paths like `/addons/.../icon-192.png` fail inside opaque-origin iframes; the host pre-fetches and inlines both icons as `data:` URLs.
+3. **Always ship PNG icons (`192x192` + `512x512`, `any` + `maskable`) in `assets/`:** iOS Safari ignores SVGs for Home Screen tiles. Keep artwork centered inside the inner ~75–80% safe zone for Android adaptive crops.
+4. **Never call `window.open(blobUrl, '_blank')` after an `await`:** iOS Safari and standalone PWAs block async popups. Render decrypted photos/receipts in an in-app modal/lightbox with explicit user-tapped **Open** / **Save** controls.
+5. **Respect on-device OCR settings & resize mobile photos:** Check `sdk.ai.getSettings()?.use_on_device_ai` before calling `sdk.ai.vision()`, and resize large camera captures to JPEG (≤ 1600px) before passing them to `sdk.ai.ocrTextLocal(file)`.
+6. **Do not rely on `localStorage` for durable state:** Inside an opaque-origin iframe, `localStorage` may throw `SecurityError` or be ephemeral. Wrap theme preferences in `try/catch` and store all real user/app settings encrypted via `sdk.records.put({ scopeType: 'user', scopeId: sdk.user.id, ... })`.
+7. **Publish declarative summaries for Job pages & Tax Center:** Use `sdk.jobs.setAddonCard()` and `sdk.tax.setContribution()` so GlassExpense renders your job cards and tax totals natively without loading addon JS outside your iframe.
+
+---
+
+## Publishing Releases (Automated via GitHub Actions)
+
+1. Bump `"version"` in both [`ge-addon.json`](./ge-addon.json) and [`package.json`](./package.json).
+2. Verify cleanly:
    ```bash
-   git tag v0.1.0
-   git push origin v0.1.0
+   npm run lint
+   npm run package:release   # verifies dist/client/index.js + tarball + sha256
    ```
-3. `.github/workflows/release.yml` automatically typechecks, builds `ge-automotive-v0.1.0.tar.gz` + `.sha256`, and publishes them to **GitHub Releases**.
+3. Commit & push to `main`, then push a matching `v*` tag:
+   ```bash
+   git tag -a v0.2.1 -m "v0.2.1: release summary"
+   git push origin main
+   git push origin v0.2.1
+   ```
+4. [`.github/workflows/release.yml`](./.github/workflows/release.yml) automatically typechecks, packages `ge-automotive-v0.2.1.tar.gz` + `.sha256`, and publishes a GitHub Release ready for 1-click updates inside GlassExpense.
 
 ---
 
@@ -57,4 +260,4 @@ docker compose -f docker/docker-compose.osm.yml up -d
 ```
 - **OSRM (Virginia driving routes):** `http://localhost:5050`
 - **Photon (US address geocoding):** `http://localhost:2322`
-- Configurable anytime via `.env` or **Trips → ⚙️ OSM Settings** (includes optional Nominatim dev fallback).
+- Configure via `OSM_OSRM_URL` / `OSM_PHOTON_URL` / `OSM_REGION` in `glassexpense/.env` (automatically allowlisted by GlassExpense's SSRF guard) or override per user in **Trips → OSM Settings**.
