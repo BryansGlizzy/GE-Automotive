@@ -7,10 +7,11 @@ Mobile-first **Apple-style Liquid Glass** PWA (light-mode first with dark-mode t
 ---
 
 ## Features
-- **Jobs & Dispatch:** Active GlassExpense Jobs with status stages (`Scheduled → En Route → Diagnosing → In Progress → Completed`), one-tap Maps navigation, declarative summary cards published back onto GlassExpense Job pages (`sdk.jobs.setAddonCard`), and an **In-Job Trip & Booking Dispatch** pane pulling intake data directly from GlassExpense.
-- **VIN / License Plate / Odometer OCR + NHTSA Decode:** Private BYOK AI Vision via `sdk.ai.vision()` (addon never sees the user's raw `ai_api_key`), on-device `tesseract.js` fallback via `sdk.ai.ocrTextLocal()`, and free **NHTSA vPIC** VIN decoding via a declarative SSRF-guarded proxy (`sdk.proxyFetch('nhtsa', ...)`).
+- **Jobs, Dispatch & Built-In Job Timer:** Active GlassExpense Jobs with status stages (`Scheduled → En Route → Diagnosing → In Progress → Completed`), one-tap Maps navigation, declarative summary cards published back onto GlassExpense Job pages (`sdk.jobs.setAddonCard`), an **In-Job Trip & Booking Dispatch** pane, and a persistent E2EE **Job Timer** (`src/lib/timer.ts`) that auto-starts on `Diagnosing`/`In Progress`, survives lock/reload, and auto-fills Labor Hours rounded to `0.25 hr` on `Completed`.
+- **Multi-Vehicle Jobs & Separate Per-Field OCR + NHTSA Decode:** Add and manage multiple vehicles on a single job (vehicle tabs, per-vehicle VIN/plate/odometer/photos, and GlassExpense **Page per Vehicle** invoice PDFs). Dedicated **Scan VIN**, **Scan Plate**, and **Scan Odometer** buttons enforce strict target-scoped extraction (BYOK AI Vision via `sdk.ai.vision()` + on-device `tesseract.js` fallback via `sdk.ai.ocrTextLocal()` + NHTSA vPIC VIN decoding via `sdk.proxyFetch('nhtsa', ...)`).
+- **Customer Garage & Past Service History:** Two-way sync with GlassExpense's E2EE Recurring Customers & Saved Subjects store (`sdk.customers.*`). Discovered VINs, plates, mileage updates, and newly added vehicles save straight to the customer's Garage, returning clients get `"Add from garage"` quick chips, and each job displays filterable **Past Service History** (`All` vs `This Vehicle`).
 - **Encrypted Job Photos:** Multi-photo capture (`VIN`, `Plate`, `Before`, `During`, `After`, `Diagnostic`) encrypted client-side with each job's E2EE key via `sdk.attachments.upload()`, automatically surfaced in GlassExpense's **Assets**, **Job Media**, and **Invoicing 2.0** PDF/email exports.
-- **Parts & Labor → GE Estimate Draft:** Logs parts (creating encrypted expenses with optional receipt photos via `sdk.expenses.create()`) and appends labor/parts lines directly to Invoicing 2.0 Estimate drafts (`sdk.jobs.appendEstimateItems()`).
+- **Parts, Fees, Labor & Payment Sync → GE Invoicing:** Logs parts (creating encrypted expenses with optional receipt photos via `sdk.expenses.create()`), routes the Base Diagnostic & Travel Fee (`$45`) directly into Invoicing **Fees, Tax & Totals** (`kind: 'fee'`), appends labor/parts lines to Estimate drafts (`sdk.jobs.appendEstimateItems()`), and marks jobs **Paid** with Payment Method (`sdk.jobs.recordPayment()` — marks Estimates Paid without finalizing and creates the income entry automatically).
 - **Point-to-Point Mileage (Self-Hosted OpenStreetMap):** Regional **OSRM** + **Photon** Docker stack via declarative proxies, US address abbreviation expansion, one-tap **My Location** via host-proxied `sdk.location.getCurrentPosition()` (works natively on iOS Safari), saved starting presets, One-Way/Round-Trip toggle, and IRS CSV export.
 - **Multi-Vehicle Fleet & Tax Center Sync:** 1-to-N service vehicles linked 1-to-1 with GlassExpense ledgers, fuel fill-ups, maintenance records, CSV export, and declarative Schedule C / Part IV mileage sync via `sdk.tax.setContribution()`.
 
@@ -70,7 +71,7 @@ my-addon/
 ├── src/
 │   ├── index.tsx              # Exports mount(container, { sdk, addon, subpath })
 │   ├── types.ts               # GeAddonSdk TypeScript contract & addon record types
-│   ├── lib/                   # Pure client helpers (proxy calls, OCR, host geolocation)
+│   ├── lib/                   # Pure client helpers (proxy calls, OCR, timer, host geolocation)
 │   └── components/            # UI views
 └── .github/workflows/
     └── release.yml            # Builds & publishes <id>-vX.Y.Z.tar.gz + .sha256 on git tag push
@@ -139,7 +140,9 @@ Declare **only** the permissions your addon actually uses. Users inspect this li
 | `jobs:write_intake` | `sdk.jobs.updateIntake(jobId, { vehicle, fields })` | Merges structured intake fields into `JobBlob.intake` (never wipes notes or existing fields). |
 | `jobs:attachments` | `sdk.attachments.list()`, `.upload()`, `.downloadBlobUrl()`, `.remove()` | Also grants `camera` iframe feature; uploaded photos encrypt under `jobKey` and appear in GE **Assets**, **Job Media**, and **Invoicing 2.0**. |
 | `expenses:write` | `sdk.expenses.create(jobId, input)` | Creates encrypted expenses/income entries with optional encrypted receipt photo. |
-| `invoices:draft` | `sdk.jobs.appendEstimateItems(jobId, items)` | Appends labor/parts/fee lines into the job's Invoicing 2.0 Estimate draft (applying the user's settings). |
+| `invoices:draft` | `sdk.jobs.appendEstimateItems(jobId, items)`, `sdk.jobs.getInvoiceSummary(jobId)`, `sdk.jobs.recordPayment(jobId, payment)` | Appends labor/parts/fee lines (`kind: 'labor' \| 'part' \| 'fee'`) into the job's Invoicing 2.0 Estimate draft and records payments/methods without auto-finalizing estimates. |
+| `customers:read` | `sdk.customers.list()`, `.get()`, `.getForJob(jobId)`, `.listSubjects()`, `.listJobHistory()` | Read recurring Customer profiles, saved Garage/Assets, and cross-job service history (job-scoped for technicians). |
+| `customers:write` | `sdk.customers.upsert()`, `.upsertSubject()`, `.linkJob()` | Create/enrich recurring Customers and save newly scanned VINs, plates, mileage, or added vehicles back to the customer's Garage. |
 | `app_records:read_write` | `sdk.records.list()`, `.put()`, `.remove()`, `sdk.jobs.setAddonCard()` | Encrypted JSON KV storage in `app_records` strictly namespaced to your `addonId` (`scopeType`: `'user' \| 'job' \| 'org'`). |
 | `orgs:read` | `sdk.orgs.list()`, `.listMembers(orgId)`, `.listAssignments(orgId, jobId?)` | Read organization teams and job assignments. |
 | `tax:provide_mileage` | `sdk.tax.setContribution(taxYear, data)` | Publishes declarative encrypted mileage/vehicle totals read natively by GlassExpense's **Tax Center**. Also permits `sdk.location.getCurrentPosition()`. |
@@ -211,7 +214,8 @@ export default { App, mount };
 #### Complete `GeAddonSdk` Surface
 - `sdk.addonId`, `sdk.user` (`{ id, username }`)
 - `sdk.host` — `{ name, homeUrl, iconUrl, addonIconUrl }` (`iconUrl` and `addonIconUrl` are pre-inlined as `data:` URLs by the host so they always render inside the opaque-origin iframe, even offline; relative `<a href="/...">` links are automatically intercepted to navigate GlassExpense cleanly)
-- `sdk.jobs` — `list()`, `get(jobId)`, `updateIntake(jobId, patch)`, `appendEstimateItems(jobId, items)`, `setAddonCard(jobId, card)`
+- `sdk.jobs` — `list()`, `get(jobId)`, `updateIntake(jobId, patch)`, `appendEstimateItems(jobId, items)`, `getInvoiceSummary(jobId)`, `recordPayment(jobId, input)`, `setAddonCard(jobId, card)`
+- `sdk.customers` — `list(query?)`, `get(customerId)`, `getForJob(jobId)`, `upsert(input)`, `listSubjects(customerId, kind?)`, `upsertSubject(customerId, subject)`, `linkJob(jobId, customerId, subjectIds?)`, `listJobHistory(customerId, subjectId?)`
 - `sdk.attachments` — `list(jobId, opts?)`, `upload(jobId, file, opts?)`, `downloadBlobUrl(jobId, attachment)`, `remove(jobId, attachmentId)`
 - `sdk.records` — `list(scopeType, scopeId, recordType?)`, `put({ id?, scopeType, scopeId, recordType, data })`, `remove(id)`
 - `sdk.expenses` — `create(jobId, { amount, description, entry_type?, date?, tagIds?, receiptFile? })`
@@ -245,9 +249,9 @@ export default { App, mount };
    ```
 3. Commit & push to `main`, then push a matching `v*` tag:
    ```bash
-   git tag -a v0.2.1 -m "v0.2.1: release summary"
+   git tag -a v0.3.0 -m "v0.3.0: release summary"
    git push origin main
-   git push origin v0.2.1
+   git push origin v0.3.0
    ```
 4. [`.github/workflows/release.yml`](./.github/workflows/release.yml) automatically typechecks, packages `ge-automotive-v0.2.1.tar.gz` + `.sha256`, and publishes a GitHub Release ready for 1-click updates inside GlassExpense.
 
