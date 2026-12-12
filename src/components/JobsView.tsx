@@ -1,18 +1,30 @@
-import React, { useMemo, useState } from 'react';
-import { JOB_STAGES, type JobStage, type JobView } from '../types';
-import { NavigationIcon, WrenchIcon } from './Icons';
+import React, { useEffect, useMemo, useState } from 'react';
+import { JOB_STAGES, type JobInvoiceSummary, type JobStage, type JobTimerRecord, type JobView } from '../types';
+import { formatElapsedClock, getElapsedMs } from '../lib/timer';
+import { CheckIcon, ClockIcon, NavigationIcon, WrenchIcon } from './Icons';
 
 interface Props {
   jobs: JobView[];
   stages: Record<string, JobStage>;
+  timers?: Record<string, JobTimerRecord>;
+  payments?: Record<string, JobInvoiceSummary>;
   loading: boolean;
   onRefresh: () => void;
   onSelectJob: (job: JobView) => void;
 }
 
-export default function JobsView({ jobs, stages, loading, onRefresh, onSelectJob }: Props) {
+export default function JobsView({ jobs, stages, timers = {}, payments = {}, loading, onRefresh, onSelectJob }: Props) {
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState<'all' | JobStage>('all');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const anyRunning = useMemo(() => Object.values(timers).some(t => t?.status === 'running'), [timers]);
+
+  useEffect(() => {
+    if (!anyRunning) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [anyRunning]);
 
   const clientJobs = useMemo(() => {
     return jobs
@@ -23,8 +35,9 @@ export default function JobsView({ jobs, stages, loading, onRefresh, onSelectJob
         if (!search.trim()) return true;
         const q = search.toLowerCase();
         const v = j.intake?.vehicle;
-        return [j.title, j.client_name, j.client_address, v?.make, v?.model, v?.vin, j.intake?.fields?.license_plate]
-          .some(f => (f || '').toLowerCase().includes(q));
+        const multiFields = (j.intake?.vehicles || []).flatMap(mv => [mv.make, mv.model, mv.vin, mv.licensePlate]);
+        return [j.title, j.client_name, j.client_address, v?.make, v?.model, v?.vin, j.intake?.fields?.license_plate, ...multiFields]
+          .some(f => String(f || '').toLowerCase().includes(q));
       });
   }, [jobs, stages, stageFilter, search]);
 
@@ -91,9 +104,14 @@ export default function JobsView({ jobs, stages, loading, onRefresh, onSelectJob
           {clientJobs.map(job => {
             const st = stageMeta(stages[job.id] || 'scheduled');
             const v = job.intake?.vehicle;
-            const vehicleSummary = [v?.year, v?.make, v?.model, v?.engine].filter(Boolean).join(' ');
-            const plate = job.intake?.fields?.license_plate;
-            const odo = job.intake?.fields?.mileage;
+            const multiCount = job.intake?.vehicles?.length || 0;
+            const primaryVeh = job.intake?.vehicles?.[0] || v;
+            const baseSummary = [primaryVeh?.year, primaryVeh?.make, primaryVeh?.model, primaryVeh?.engine].filter(Boolean).join(' ');
+            const vehicleSummary = multiCount > 1
+              ? `${baseSummary || 'Vehicle 1'} + ${multiCount - 1} more`
+              : baseSummary;
+            const plate = job.intake?.vehicles?.[0]?.licensePlate || job.intake?.fields?.license_plate;
+            const odo = job.intake?.vehicles?.[0]?.mileage || job.intake?.fields?.mileage;
             const mapsUrl = job.client_address
               ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.client_address)}`
               : null;
@@ -114,14 +132,37 @@ export default function JobsView({ jobs, stages, loading, onRefresh, onSelectJob
                       </div>
                     )}
                   </div>
-                  <span style={{
-                    display: 'inline-flex', alignItems: 'center', gap: 5,
-                    padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700,
-                    background: `${st.color}1f`, color: st.color, whiteSpace: 'nowrap',
-                  }}>
-                    <span style={{ width: 6, height: 6, borderRadius: 99, background: st.color }} />
-                    {st.label}
-                  </span>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
+                    <span style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 5,
+                      padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700,
+                      background: `${st.color}1f`, color: st.color, whiteSpace: 'nowrap',
+                    }}>
+                      <span style={{ width: 6, height: 6, borderRadius: 99, background: st.color }} />
+                      {st.label}
+                    </span>
+                    {payments[job.id]?.fullyPaid && (
+                      <span style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 4,
+                        padding: '2px 8px', borderRadius: 999, fontSize: 10, fontWeight: 800,
+                        background: 'var(--fa-success-soft)', color: 'var(--fa-success)', whiteSpace: 'nowrap',
+                      }}>
+                        <CheckIcon size={10} />
+                        PAID
+                      </span>
+                    )}
+                    {timers[job.id]?.status === 'running' && (
+                      <span style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 4,
+                        padding: '2px 8px', borderRadius: 999, fontSize: 10, fontWeight: 700,
+                        fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+                        background: 'rgba(16, 185, 129, 0.14)', color: '#10b981', whiteSpace: 'nowrap',
+                      }}>
+                        <ClockIcon size={10} />
+                        {formatElapsedClock(getElapsedMs(timers[job.id], nowMs))}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 12, color: 'var(--fa-text-muted)' }}>

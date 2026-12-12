@@ -31,13 +31,18 @@ export interface DecodedVin {
   fuelType: string;
 }
 
+export type OcrTarget = 'vin' | 'plate' | 'odometer' | 'any';
+
 export interface OcrResult {
   source: 'ai_vision' | 'tesseract';
+  target: OcrTarget;
   vin: string;
+  vinChecksumValid?: boolean;
   license_plate: string;
   state: string;
   odometer: string;
   rawText?: string;
+  fallbackReason?: string;
 }
 
 export interface JobStatusRecord {
@@ -46,12 +51,46 @@ export interface JobStatusRecord {
   updated_at: string;
 }
 
+export type TimerRoundingIncrement = 0.25 | 0.1 | 0.01;
+
+export interface JobTimerSegment {
+  startedAt: string;
+  endedAt: string;
+  stage: JobStage;
+}
+
+export interface JobTimerRecord {
+  status: 'idle' | 'running' | 'paused' | 'stopped';
+  startedAt: string | null;
+  accumulatedMs: number;
+  segments: JobTimerSegment[];
+  lastCompletedHours?: number;
+  appliedToLabor?: boolean;
+  roundingIncrement?: TimerRoundingIncrement;
+  updated_at: string;
+}
+
+export interface JobVehicleEntry {
+  id: string;
+  raw?: string;
+  year?: string | number;
+  make?: string;
+  model?: string;
+  engine?: string;
+  vin?: string;
+  licensePlate?: string;
+  mileage?: string;
+  notes?: string;
+}
+
 export interface LaborLogRecord {
   description: string;
   hours: number;
   rate: number;
   includeBaseFee?: boolean;
   baseFee?: number;
+  vehicleId?: string;
+  vehicleLabel?: string;
   syncedToEstimate?: boolean;
   created_at: string;
 }
@@ -61,6 +100,8 @@ export interface PartLogRecord {
   quantity: number;
   unitCost: number;
   unitPrice: number;
+  vehicleId?: string;
+  vehicleLabel?: string;
   syncedToExpense?: boolean;
   syncedToEstimate?: boolean;
   created_at: string;
@@ -162,7 +203,8 @@ export interface JobView {
   locked?: boolean;
   intake?: {
     v: 1;
-    vehicle?: { raw?: string; year?: string; make?: string; model?: string; engine?: string; vin?: string };
+    vehicle?: { raw?: string; year?: string | number; make?: string; model?: string; engine?: string; vin?: string };
+    vehicles?: JobVehicleEntry[];
     location?: { raw?: string; street?: string; city?: string; region?: string; postal?: string; kind?: string };
     preferred?: { start?: string; end?: string; window?: string };
     fields?: Record<string, string>;
@@ -198,6 +240,78 @@ export interface AppRecordView<T = any> {
   updated_at: string;
 }
 
+export interface JobInvoicePaymentView {
+  id: string;
+  method: string;
+  amount: number;
+  date: string;
+  reference: string;
+  taxPortion: number;
+  incomeEntryId?: string;
+}
+
+export interface JobInvoiceSummary {
+  invoiceId: string | null;
+  docType: 'estimate' | 'invoice' | null;
+  status: string | null;
+  invoiceNumber: string;
+  grandTotal: number;
+  paid: number;
+  balance: number;
+  fullyPaid: boolean;
+  payments: JobInvoicePaymentView[];
+  paymentMethods: Array<{ key: string; label: string; enabled: boolean }>;
+}
+
+export interface RecordJobPaymentInput {
+  method: string;
+  amount?: number;
+  date?: string;
+  reference?: string;
+}
+
+export interface CustomerSubjectView {
+  id: string;
+  customerId: string;
+  kind: 'vehicle' | 'property' | 'workplace' | 'equipment' | 'project' | 'custom';
+  schemaKey: string;
+  label: string;
+  addressId?: string;
+  fields: Record<string, string>;
+  notes?: string;
+  lastServicedAt?: string;
+  archived?: boolean;
+}
+
+export interface CustomerProfileView {
+  id: string;
+  displayName: string;
+  email?: string;
+  phone?: string;
+  company?: string;
+  addresses: Array<{ id: string; label: string; raw: string; isDefault?: boolean }>;
+  tags: string[];
+  portalEnabled: boolean;
+  hasPortalAccount?: boolean;
+  subjects?: CustomerSubjectView[];
+}
+
+export interface CustomerJobHistoryItem {
+  jobId: string;
+  title: string;
+  startDate: string | null;
+  endDate: string | null;
+  invoiceNumber: string | null;
+  services: string[];
+  subjectIds: string[];
+  subjectLabels: string[];
+  mileage?: string;
+  invoiceStatus?: string | null;
+  grandTotal?: number;
+  paid?: number;
+  createdAt: string;
+}
+
 export interface GeAddonSdk {
   addonId: string;
   user: { id: string; username: string };
@@ -205,8 +319,10 @@ export interface GeAddonSdk {
   jobs: {
     list: () => Promise<JobView[]>;
     get: (jobId: string) => Promise<JobView | null>;
-    updateIntake: (jobId: string, patch: { vehicle?: Record<string, string>; fields?: Record<string, string> }) => Promise<JobView | null>;
-    appendEstimateItems: (jobId: string, items: Array<{ description: string; quantity: number; unitPrice: number; kind?: 'labor' | 'materials' | 'fee' | 'custom' }>) => Promise<{ invoiceId: string }>;
+    updateIntake: (jobId: string, patch: { vehicle?: Record<string, string>; vehicles?: JobVehicleEntry[]; fields?: Record<string, string> }) => Promise<JobView | null>;
+    appendEstimateItems: (jobId: string, items: Array<{ description: string; quantity: number; unitPrice: number; kind?: 'labor' | 'materials' | 'fee' | 'custom'; taxable?: boolean; vehicleId?: string }>) => Promise<{ invoiceId: string }>;
+    getInvoiceSummary?: (jobId: string) => Promise<JobInvoiceSummary>;
+    recordPayment?: (jobId: string, input: RecordJobPaymentInput) => Promise<JobInvoiceSummary>;
     setAddonCard: (jobId: string, card: { title: string; subtitle?: string; badges?: Array<{ label: string; value: string }>; actionLabel?: string } | null) => Promise<void>;
   };
   attachments: {
@@ -227,6 +343,16 @@ export interface GeAddonSdk {
     list: () => Promise<any[]>;
     listMembers: (orgId: string) => Promise<any[]>;
     listAssignments: (orgId: string, jobId?: string) => Promise<any[]>;
+  };
+  customers?: {
+    list: (opts?: { search?: string; includeArchived?: boolean }) => Promise<CustomerProfileView[]>;
+    get: (customerId: string) => Promise<CustomerProfileView | null>;
+    getForJob: (jobId: string) => Promise<{ customer: CustomerProfileView; subjects: CustomerSubjectView[]; linkedSubjectIds: string[] } | null>;
+    upsert: (input: Partial<CustomerProfileView> & { id?: string }) => Promise<CustomerProfileView>;
+    listSubjects: (customerId: string, opts?: { kind?: string; includeArchived?: boolean }) => Promise<CustomerSubjectView[]>;
+    upsertSubject: (customerId: string, input: Partial<CustomerSubjectView> & { id?: string }) => Promise<CustomerSubjectView>;
+    linkJob: (jobId: string, customerId: string | null, subjectIds?: string[]) => Promise<void>;
+    listJobHistory: (customerId: string, opts?: { subjectId?: string }) => Promise<CustomerJobHistoryItem[]>;
   };
   ai: {
     getSettings: () => Promise<{ configured?: boolean; api_key?: string; base_url?: string; model?: string; use_on_device_ai?: boolean } | null>;

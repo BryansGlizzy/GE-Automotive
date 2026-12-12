@@ -1,15 +1,56 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   JOB_STAGES, PHOTO_CATEGORIES,
-  type AppRecordView, type GeAddonSdk, type JobAttachmentView, type JobStage,
-  type JobStatusRecord, type JobView, type LaborLogRecord, type MileageTripRecord,
-  type OsmSettingsRecord, type PartLogRecord, type PhotoCategory, type ServiceVehicleRecord,
+  type AppRecordView, type CustomerJobHistoryItem, type CustomerProfileView, type CustomerSubjectView,
+  type GeAddonSdk, type JobAttachmentView, type JobInvoiceSummary, type JobStage,
+  type JobStatusRecord, type JobTimerRecord, type JobVehicleEntry, type JobView, type LaborLogRecord, type MileageTripRecord,
+  type OsmSettingsRecord, type PartLogRecord, type PhotoCategory, type ServiceVehicleRecord, type TimerRoundingIncrement,
 } from '../types';
 import { decodeVin, isValidVinFormat, normalizeVin } from '../lib/vin';
 import { scanVehicleImage } from '../lib/ocr';
 import { locateCurrentAddress } from '../lib/location';
 import { calculateDrivingRoute } from '../lib/osm';
-import { ArrowLeftIcon, CameraIcon, CheckIcon, MapPinIcon, NavigationIcon, PlusIcon, ScanIcon, SparklesIcon, TrashIcon } from './Icons';
+import {
+  computeBillableHours, createEmptyTimer, formatElapsedClock, formatElapsedHuman,
+  getElapsedMs, pauseTimer, resetTimer, startTimer, stopTimerForCompletion,
+} from '../lib/timer';
+import {
+  ArrowLeftIcon, CameraIcon, CarIcon, CheckIcon, ClockIcon, DollarIcon, MapPinIcon, NavigationIcon,
+  PauseIcon, PlayIcon, PlusIcon, RotateCcwIcon, ScanIcon, SparklesIcon, TrashIcon,
+} from './Icons';
+
+function initialJobVehicles(job: JobView): JobVehicleEntry[] {
+  if (Array.isArray(job.intake?.vehicles) && job.intake!.vehicles!.length > 0) {
+    return job.intake!.vehicles!.map((mv, idx) => ({
+      id: mv.id || `veh-${idx + 1}`,
+      year: mv.year !== undefined && mv.year !== null ? String(mv.year) : '',
+      make: mv.make || '',
+      model: mv.model || '',
+      engine: mv.engine || '',
+      vin: mv.vin || '',
+      licensePlate: mv.licensePlate || '',
+      mileage: mv.mileage || '',
+      notes: mv.notes || '',
+    }));
+  }
+  const v = job.intake?.vehicle || {};
+  const f = job.intake?.fields || {};
+  return [{
+    id: 'veh-1',
+    year: v.year !== undefined && v.year !== null ? String(v.year) : '',
+    make: v.make || '',
+    model: v.model || '',
+    engine: v.engine || '',
+    vin: v.vin || '',
+    licensePlate: f.license_plate || '',
+    mileage: f.mileage || '',
+  }];
+}
+
+function vehicleChipLabel(v: JobVehicleEntry, idx: number): string {
+  const ymm = [v.year, v.make, v.model].filter(Boolean).join(' ').trim();
+  return ymm ? `#${idx + 1} ${ymm}` : `Vehicle ${idx + 1}`;
+}
 
 interface Props {
   sdk: GeAddonSdk;
@@ -18,24 +59,60 @@ interface Props {
   initialStage: JobStage;
   onBack: () => void;
   onStageChanged: (jobId: string, stage: JobStage) => void;
+  onTimerChanged?: (jobId: string, timer: JobTimerRecord) => void;
+  onPaymentChanged?: (jobId: string, summary: JobInvoiceSummary) => void;
   onJobUpdated: (job: JobView) => void;
 }
 
-export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack, onStageChanged, onJobUpdated }: Props) {
+export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack, onStageChanged, onTimerChanged, onPaymentChanged, onJobUpdated }: Props) {
   const [activeSection, setActiveSection] = useState<'vehicle' | 'trip' | 'photos' | 'work'>('vehicle');
   const [stage, setStage] = useState<JobStage>(initialStage);
   const [statusRecId, setStatusRecId] = useState<string | undefined>(undefined);
+  const [timerRecId, setTimerRecId] = useState<string | undefined>(undefined);
+  const [timer, setTimer] = useState<JobTimerRecord>(() => createEmptyTimer());
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Vehicle fields
-  const v = job.intake?.vehicle || {};
-  const f = job.intake?.fields || {};
-  const [vin, setVin] = useState(v.vin || '');
-  const [plate, setPlate] = useState(f.license_plate || '');
-  const [odometer, setOdometer] = useState(f.mileage || '');
-  const [year, setYear] = useState(v.year || '');
-  const [make, setMake] = useState(v.make || '');
-  const [model, setModel] = useState(v.model || '');
-  const [engine, setEngine] = useState(v.engine || '');
+  // Multi-vehicle state (Vehicle 1 mirrors legacy intake.vehicle + intake.fields)
+  const [jobVehicles, setJobVehicles] = useState<JobVehicleEntry[]>(() => initialJobVehicles(job));
+  const [activeVehicleIdx, setActiveVehicleIdx] = useState(0);
+  const safeVehicleIdx = Math.min(activeVehicleIdx, Math.max(0, jobVehicles.length - 1));
+  const activeVehicle = jobVehicles[safeVehicleIdx] || jobVehicles[0];
+  const [workVehicleId, setWorkVehicleId] = useState<string>(() => initialJobVehicles(job)[0]?.id || 'veh-1');
+
+  const updateActiveVehicle = (patch: Partial<JobVehicleEntry>) => {
+    setJobVehicles(prev => prev.map((entry, idx) => (idx === safeVehicleIdx ? { ...entry, ...patch } : entry)));
+  };
+
+  const vin = activeVehicle?.vin || '';
+  const plate = activeVehicle?.licensePlate || '';
+  const odometer = activeVehicle?.mileage || '';
+  const year = activeVehicle?.year !== undefined && activeVehicle?.year !== null ? String(activeVehicle.year) : '';
+  const make = activeVehicle?.make || '';
+  const model = activeVehicle?.model || '';
+  const engine = activeVehicle?.engine || '';
+
+  const handleAddJobVehicle = () => {
+    const newId = `veh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    setJobVehicles(prev => {
+      const next = [...prev, { id: newId, year: '', make: '', model: '', engine: '', vin: '', licensePlate: '', mileage: '' }];
+      setActiveVehicleIdx(next.length - 1);
+      setWorkVehicleId(newId);
+      return next;
+    });
+  };
+
+  const handleRemoveJobVehicle = (idx: number) => {
+    if (jobVehicles.length <= 1) return;
+    const label = vehicleChipLabel(jobVehicles[idx], idx);
+    if (!window.confirm(`Remove ${label} from this job?`)) return;
+    setJobVehicles(prev => {
+      const next = prev.filter((_, k) => k !== idx);
+      const nextIdx = Math.max(0, Math.min(idx, next.length - 1));
+      setActiveVehicleIdx(nextIdx);
+      if (workVehicleId === prev[idx]?.id) setWorkVehicleId(next[nextIdx]?.id || '');
+      return next;
+    });
+  };
 
   // Attachments
   const [attachments, setAttachments] = useState<JobAttachmentView[]>([]);
@@ -60,6 +137,19 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
   const [partReceipt, setPartReceipt] = useState<File | null>(null);
   const [syncToEstimate, setSyncToEstimate] = useState(true);
 
+  // Payment / Invoice sync state
+  const [invoiceSummary, setInvoiceSummary] = useState<JobInvoiceSummary | null>(null);
+  const [payMethod, setPayMethod] = useState('cash');
+  const [payAmount, setPayAmount] = useState('');
+  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [payRef, setPayRef] = useState('');
+
+  // Linked Customer & Service History (Customer Garage Sync)
+  const [linkedCustomer, setLinkedCustomer] = useState<CustomerProfileView | null>(null);
+  const [customerSubjects, setCustomerSubjects] = useState<CustomerSubjectView[]>([]);
+  const [customerHistory, setCustomerHistory] = useState<CustomerJobHistoryItem[]>([]);
+  const [historyFilter, setHistoryFilter] = useState<'vehicle' | 'all'>('all');
+
   // In-job Trip pane state
   const suppliedAddress = job.client_address || job.intake?.location?.raw || '';
   const [jobTrips, setJobTrips] = useState<AppRecordView<MileageTripRecord>[]>([]);
@@ -74,22 +164,56 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
 
   const [busy, setBusy] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const ocrInputRef = useRef<HTMLInputElement>(null);
+  const vinScanInputRef = useRef<HTMLInputElement>(null);
+  const plateScanInputRef = useRef<HTMLInputElement>(null);
+  const odoScanInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   const loadJobData = async () => {
     try {
-      const [statusRecs, lRecs, pRecs, atts, allTrips, osmRecs] = await Promise.all([
+      const [statusRecs, timerRecs, lRecs, pRecs, atts, allTrips, osmRecs, invSummary, jobCust] = await Promise.all([
         sdk.records.list<JobStatusRecord>('job', job.id, 'job_status'),
+        sdk.records.list<JobTimerRecord>('job', job.id, 'job_timer'),
         sdk.records.list<LaborLogRecord>('job', job.id, 'labor_log'),
         sdk.records.list<PartLogRecord>('job', job.id, 'part_log'),
         sdk.attachments.list(job.id),
         sdk.records.list<MileageTripRecord>('user', sdk.user.id, 'mileage_trip'),
         sdk.records.list<OsmSettingsRecord>('user', sdk.user.id, 'osm_settings'),
+        sdk.jobs.getInvoiceSummary ? sdk.jobs.getInvoiceSummary(job.id).catch(() => null) : Promise.resolve(null),
+        sdk.customers?.getForJob ? sdk.customers.getForJob(job.id).catch(() => null) : Promise.resolve(null),
       ]);
+      if (jobCust?.customer) {
+        setLinkedCustomer(jobCust.customer);
+        setCustomerSubjects(jobCust.subjects || []);
+        if (sdk.customers?.listJobHistory) {
+          sdk.customers.listJobHistory(jobCust.customer.id).then(h => {
+            setCustomerHistory(h.filter(item => item.jobId !== job.id));
+          }).catch(() => {});
+        }
+      } else {
+        setLinkedCustomer(null);
+        setCustomerSubjects([]);
+        setCustomerHistory([]);
+      }
+      if (invSummary) {
+        setInvoiceSummary(invSummary);
+        onPaymentChanged?.(job.id, invSummary);
+        if (invSummary.balance > 0) setPayAmount(invSummary.balance.toFixed(2));
+        else if (invSummary.grandTotal > 0) setPayAmount(invSummary.grandTotal.toFixed(2));
+        const preferredMethod = invSummary.paymentMethods.find(m => m.enabled)?.key;
+        if (preferredMethod) setPayMethod(prev => (prev === 'cash' ? preferredMethod : prev));
+      }
       if (statusRecs[0]) {
         setStatusRecId(statusRecs[0].id);
         setStage(statusRecs[0].data.stage);
+      }
+      if (timerRecs[0]?.data) {
+        setTimerRecId(timerRecs[0].id);
+        setTimer(timerRecs[0].data);
+        onTimerChanged?.(job.id, timerRecs[0].data);
+        if (timerRecs[0].data.lastCompletedHours && timerRecs[0].data.appliedToLabor === false) {
+          setLaborHours(String(timerRecs[0].data.lastCompletedHours));
+        }
       }
       setLaborLogs(lRecs);
       setPartLogs(pRecs);
@@ -120,7 +244,30 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
     };
   }, [job.id]);
 
+  useEffect(() => {
+    if (timer.status !== 'running') return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [timer.status]);
+
+  const saveTimerRecord = async (nextTimer: JobTimerRecord) => {
+    setTimer(nextTimer);
+    onTimerChanged?.(job.id, nextTimer);
+    try {
+      const saved = await sdk.records.put<JobTimerRecord>({
+        id: timerRecId,
+        scopeType: 'job',
+        scopeId: job.id,
+        recordType: 'job_timer',
+        data: nextTimer,
+      });
+      setTimerRecId(saved.id);
+    } catch { /* non-blocking */ }
+  };
+
   const handleStageSelect = async (next: JobStage) => {
+    const prevStage = stage;
     setStage(next);
     onStageChanged(job.id, next);
     try {
@@ -132,47 +279,94 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
         data: { stage: next, updated_at: new Date().toISOString() },
       });
       setStatusRecId(saved.id);
+
+      // Auto-start job timer when entering Diagnosing or In Progress
+      if (next === 'diagnosing' || next === 'in_progress') {
+        if (timer.status !== 'running') {
+          const started = startTimer(timer);
+          await saveTimerRecord(started);
+          setBanner({ kind: 'ok', text: `Job timer ${timer.accumulatedMs > 0 ? 'resumed' : 'started'} (${next === 'diagnosing' ? 'Diagnosing' : 'In Progress'}).` });
+        }
+      } else if (next === 'completed') {
+        // Auto-stop timer & auto-populate Labor Hours on completion
+        const elapsedBefore = getElapsedMs(timer);
+        if (timer.status === 'running' || elapsedBefore > 0) {
+          const { timer: stopped, billableHours, totalMs } = stopTimerForCompletion(timer, prevStage);
+          await saveTimerRecord(stopped);
+          if (billableHours > 0) {
+            setLaborHours(String(billableHours));
+            setBanner({
+              kind: 'ok',
+              text: `Job completed! Timer tracked ${formatElapsedHuman(totalMs)} → ${billableHours} hrs auto-filled in Work → Labor Hours.`,
+            });
+          }
+        }
+      }
     } catch (e: any) {
       setBanner({ kind: 'err', text: e?.message || 'Could not save stage' });
     }
   };
 
-  const handleScanFile = async (file: File) => {
-    setBusy('Scanning image (AI Vision → Tesseract)…');
+  const handleScanField = async (file: File, target: 'vin' | 'plate' | 'odometer') => {
+    const label = target === 'vin' ? 'VIN' : target === 'plate' ? 'License Plate' : 'Odometer';
+    setBusy(`Scanning ${label} (AI Vision → Tesseract)…`);
     setBanner(null);
     try {
-      const res = await scanVehicleImage(sdk, file, 'any');
-      if (res.vin) setVin(res.vin);
-      if (res.license_plate) setPlate(res.license_plate);
-      if (res.odometer) setOdometer(res.odometer);
+      const res = await scanVehicleImage(sdk, file, target);
+      const engineLabel = res.source === 'ai_vision' ? 'AI Vision' : 'Tesseract';
 
-      // Also attach the scan photo automatically to the job!
-      const cat: PhotoCategory = res.vin ? 'vin' : res.license_plate ? 'plate' : 'diagnostic';
+      const vehTag = jobVehicles.length > 1 ? `[${vehicleChipLabel(activeVehicle, safeVehicleIdx)}] ` : '';
+      // Attach the scan photo automatically to the job under the matching category
+      const cat: PhotoCategory = target === 'vin' ? 'vin' : target === 'plate' ? 'plate' : 'diagnostic';
       await sdk.attachments.upload(job.id, file, {
         category: cat,
-        caption: `OCR scan (${res.source === 'ai_vision' ? 'AI Vision' : 'Tesseract'})`,
+        caption: `${vehTag}${label} scan (${engineLabel})`,
       });
 
-      if (res.vin && isValidVinFormat(res.vin)) {
-        setBusy('Decoding VIN via NHTSA…');
-        try {
-          const decoded = await decodeVin(sdk, res.vin);
-          if (decoded.year) setYear(decoded.year);
-          if (decoded.make) setMake(decoded.make);
-          if (decoded.model) setModel(decoded.model);
-          if (decoded.engine) setEngine(decoded.engine);
-          setBanner({ kind: 'ok', text: `Scanned via ${res.source === 'ai_vision' ? 'AI Vision' : 'Tesseract'} & decoded ${decoded.year} ${decoded.make} ${decoded.model}!` });
-        } catch {
-          setBanner({ kind: 'ok', text: `Extracted VIN ${res.vin} via ${res.source === 'ai_vision' ? 'AI Vision' : 'Tesseract'}.` });
+      if (target === 'vin') {
+        if (res.vin) {
+          updateActiveVehicle({ vin: res.vin });
+          if (isValidVinFormat(res.vin)) {
+            setBusy('Decoding VIN via NHTSA…');
+            try {
+              const decoded = await decodeVin(sdk, res.vin);
+              updateActiveVehicle({
+                vin: res.vin,
+                ...(decoded.year ? { year: decoded.year } : {}),
+                ...(decoded.make ? { make: decoded.make } : {}),
+                ...(decoded.model ? { model: decoded.model } : {}),
+                ...(decoded.engine ? { engine: decoded.engine } : {}),
+              });
+              const checkWarn = res.vinChecksumValid === false ? ' (check digit mismatch — verify 1 character)' : '';
+              setBanner({ kind: 'ok', text: `Scanned VIN ${res.vin} via ${engineLabel} & decoded ${decoded.year} ${decoded.make} ${decoded.model}!${checkWarn}` });
+            } catch {
+              setBanner({ kind: 'ok', text: `Extracted VIN ${res.vin} via ${engineLabel}.${res.vinChecksumValid === false ? ' Verify characters (check digit mismatch).' : ''}` });
+            }
+          } else {
+            setBanner({ kind: 'err', text: `Read partial VIN "${res.vin}" via ${engineLabel} — verify all 17 characters.` });
+          }
+        } else {
+          setBanner({ kind: 'err', text: `Photo attached, but no 17-character VIN could be read clearly (${engineLabel}). Type or retry closer.` });
         }
-      } else if (res.license_plate || res.odometer) {
-        setBanner({ kind: 'ok', text: `Extracted ${[res.license_plate && `Plate ${res.license_plate}`, res.odometer && `Odometer ${res.odometer}`].filter(Boolean).join(' · ')} (${res.source === 'ai_vision' ? 'AI Vision' : 'Tesseract'}).` });
+      } else if (target === 'plate') {
+        if (res.license_plate) {
+          const fullPlate = res.state && !res.license_plate.startsWith(`${res.state}-`) ? `${res.state}-${res.license_plate}` : res.license_plate;
+          updateActiveVehicle({ licensePlate: fullPlate });
+          setBanner({ kind: 'ok', text: `Scanned Plate ${fullPlate} via ${engineLabel}.` });
+        } else {
+          setBanner({ kind: 'err', text: `Photo attached, but no license plate could be read clearly (${engineLabel}). Type or retry.` });
+        }
       } else {
-        setBanner({ kind: 'err', text: 'Photo attached, but no VIN/plate could be read clearly. You can type it below.' });
+        if (res.odometer) {
+          updateActiveVehicle({ mileage: res.odometer });
+          setBanner({ kind: 'ok', text: `Scanned Odometer ${Number(res.odometer).toLocaleString()} mi via ${engineLabel}.` });
+        } else {
+          setBanner({ kind: 'err', text: `Photo attached, but no odometer reading could be read clearly (${engineLabel}). Type or retry.` });
+        }
       }
       await loadJobData();
     } catch (e: any) {
-      setBanner({ kind: 'err', text: e?.message || 'OCR scan failed' });
+      setBanner({ kind: 'err', text: e?.message || `${label} scan failed` });
     } finally {
       setBusy(null);
     }
@@ -180,7 +374,7 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
 
   const handleDecodeVin = async () => {
     const clean = normalizeVin(vin);
-    setVin(clean);
+    updateActiveVehicle({ vin: clean });
     if (!isValidVinFormat(clean)) {
       setBanner({ kind: 'err', text: 'Enter a valid 17-character VIN first.' });
       return;
@@ -189,10 +383,13 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
     setBanner(null);
     try {
       const decoded = await decodeVin(sdk, clean);
-      if (decoded.year) setYear(decoded.year);
-      if (decoded.make) setMake(decoded.make);
-      if (decoded.model) setModel(decoded.model);
-      if (decoded.engine) setEngine(decoded.engine);
+      updateActiveVehicle({
+        vin: clean,
+        ...(decoded.year ? { year: decoded.year } : {}),
+        ...(decoded.make ? { make: decoded.make } : {}),
+        ...(decoded.model ? { model: decoded.model } : {}),
+        ...(decoded.engine ? { engine: decoded.engine } : {}),
+      });
       setBanner({ kind: 'ok', text: `Decoded: ${[decoded.year, decoded.make, decoded.model, decoded.trim, decoded.engine].filter(Boolean).join(' ')}` });
     } catch (e: any) {
       setBanner({ kind: 'err', text: e?.message || 'NHTSA VIN decode failed' });
@@ -206,37 +403,140 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
     setBusy('Saving vehicle details to GlassExpense…');
     setBanner(null);
     try {
+      const cleanedList: JobVehicleEntry[] = jobVehicles.map((entry, idx) => ({
+        id: entry.id || `veh-${idx + 1}`,
+        vin: normalizeVin(entry.vin || ''),
+        year: String(entry.year ?? '').trim(),
+        make: (entry.make || '').trim(),
+        model: (entry.model || '').trim(),
+        engine: (entry.engine || '').trim(),
+        licensePlate: (entry.licensePlate || '').trim().toUpperCase(),
+        mileage: (entry.mileage || '').replace(/[^0-9]/g, ''),
+      }));
+      setJobVehicles(cleanedList);
+      const primary = cleanedList[0];
       const updated = await sdk.jobs.updateIntake(job.id, {
+        vehicles: cleanedList,
         vehicle: {
-          vin: normalizeVin(vin),
-          year: year.trim(),
-          make: make.trim(),
-          model: model.trim(),
-          engine: engine.trim(),
+          vin: primary.vin || '',
+          year: String(primary.year || ''),
+          make: primary.make || '',
+          model: primary.model || '',
+          engine: primary.engine || '',
         },
         fields: {
-          license_plate: plate.trim().toUpperCase(),
-          mileage: odometer.replace(/[^0-9]/g, ''),
+          license_plate: primary.licensePlate || '',
+          mileage: primary.mileage || '',
         },
       });
       if (updated) onJobUpdated(updated);
-      const summary = [year.trim(), make.trim(), model.trim(), engine.trim()].filter(Boolean).join(' ');
-      const cleanVin = normalizeVin(vin);
-      const cleanPlate = plate.trim().toUpperCase();
-      const cleanOdo = odometer.replace(/[^0-9]/g, '');
+
+      // Two-way Garage Sync: enrich existing Customer Subjects (VIN, plate, odometer) & save any newly added vehicles to their Garage!
+      let garageSyncedCount = 0;
+      if (linkedCustomer && sdk.customers?.upsertSubject) {
+        const syncedIds: string[] = [];
+        const existingGarage = customerSubjects.filter(s => s.kind === 'vehicle' && !s.archived);
+        const todayIso = new Date().toISOString().slice(0, 10);
+        for (const entry of cleanedList) {
+          const matched = existingGarage.find(s =>
+            s.id === entry.id
+            || (entry.vin && s.fields.vin && s.fields.vin.toUpperCase() === entry.vin.toUpperCase())
+            || (entry.year && entry.make && entry.model && s.fields.year === String(entry.year) && s.fields.make?.toLowerCase() === entry.make.toLowerCase() && s.fields.model?.toLowerCase() === entry.model.toLowerCase()),
+          );
+          const fields: Record<string, string> = {
+            ...(entry.year ? { year: String(entry.year) } : {}),
+            ...(entry.make ? { make: entry.make } : {}),
+            ...(entry.model ? { model: entry.model } : {}),
+            ...(entry.engine ? { engine: entry.engine } : {}),
+            ...(entry.vin ? { vin: entry.vin } : {}),
+            ...(entry.licensePlate ? { license_plate: entry.licensePlate } : {}),
+            ...(entry.mileage ? { mileage: entry.mileage } : {}),
+          };
+          if (Object.keys(fields).length === 0) continue;
+          try {
+            const savedSubj = await sdk.customers.upsertSubject(linkedCustomer.id, {
+              ...(matched ? { id: matched.id } : {}),
+              kind: 'vehicle',
+              schemaKey: 'automotive',
+              fields,
+              lastServicedAt: todayIso,
+            });
+            syncedIds.push(savedSubj.id);
+            garageSyncedCount++;
+          } catch { /* non-blocking */ }
+        }
+        if (syncedIds.length > 0 && sdk.customers.linkJob) {
+          await sdk.customers.linkJob(job.id, linkedCustomer.id, syncedIds).catch(() => {});
+        }
+        if (sdk.customers.listSubjects) {
+          const freshSubjects = await sdk.customers.listSubjects(linkedCustomer.id).catch(() => customerSubjects);
+          setCustomerSubjects(freshSubjects);
+        }
+      }
+
+      const primarySummary = [primary.year, primary.make, primary.model, primary.engine].filter(Boolean).join(' ');
+      const subtitle = cleanedList.length > 1
+        ? `${primarySummary || 'Vehicle 1'} + ${cleanedList.length - 1} more`
+        : primarySummary || 'Vehicle details recorded';
       void sdk.jobs.setAddonCard?.(job.id, {
         title: 'GE Automotive',
-        subtitle: summary || 'Vehicle details recorded',
+        subtitle,
         badges: [
-          ...(cleanVin ? [{ label: 'VIN', value: cleanVin }] : []),
-          ...(cleanPlate ? [{ label: 'Plate', value: cleanPlate }] : []),
-          ...(cleanOdo ? [{ label: 'Odometer', value: `${Number(cleanOdo).toLocaleString()} mi` }] : []),
+          ...(cleanedList.length > 1 ? [{ label: 'Vehicles', value: String(cleanedList.length) }] : []),
+          ...(primary.vin ? [{ label: 'VIN', value: primary.vin }] : []),
+          ...(primary.licensePlate ? [{ label: 'Plate', value: primary.licensePlate }] : []),
+          ...(primary.mileage ? [{ label: 'Odometer', value: `${Number(primary.mileage).toLocaleString()} mi` }] : []),
         ],
         actionLabel: 'Open in GE Auto',
       }).catch(() => {});
-      setBanner({ kind: 'ok', text: 'Vehicle info synced to GlassExpense job & invoicing.' });
+      setBanner({
+        kind: 'ok',
+        text: garageSyncedCount > 0
+          ? `Synced ${cleanedList.length} vehicle${cleanedList.length === 1 ? '' : 's'} to GlassExpense job & ${linkedCustomer?.displayName}'s saved Garage.`
+          : cleanedList.length > 1
+            ? `Synced ${cleanedList.length} vehicles to GlassExpense job & multi-vehicle invoicing.`
+            : 'Vehicle info synced to GlassExpense job & invoicing.',
+      });
     } catch (e: any) {
       setBanner({ kind: 'err', text: e?.message || 'Failed to save vehicle details' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSaveAsCustomer = async () => {
+    if (!sdk.customers?.upsert || !sdk.customers?.linkJob) return;
+    setBusy('Saving customer & vehicles to GlassExpense directory…');
+    setBanner(null);
+    try {
+      const cust = await sdk.customers.upsert({
+        displayName: job.client_name || job.title || 'Customer',
+        ...(job.client_email ? { email: job.client_email } : {}),
+        ...(job.client_phone ? { phone: job.client_phone } : {}),
+        ...(suppliedAddress ? { addresses: [{ id: 'addr-1', label: 'Primary', raw: suppliedAddress, isDefault: true }] } : {}),
+        portalEnabled: true,
+      });
+      const subjectIds: string[] = [];
+      for (const entry of jobVehicles) {
+        const fields: Record<string, string> = {
+          ...(entry.year ? { year: String(entry.year) } : {}),
+          ...(entry.make ? { make: entry.make } : {}),
+          ...(entry.model ? { model: entry.model } : {}),
+          ...(entry.engine ? { engine: entry.engine } : {}),
+          ...(entry.vin ? { vin: normalizeVin(entry.vin) } : {}),
+          ...(entry.licensePlate ? { license_plate: entry.licensePlate.toUpperCase() } : {}),
+          ...(entry.mileage ? { mileage: entry.mileage.replace(/[^0-9]/g, '') } : {}),
+        };
+        if (Object.keys(fields).length > 0 && sdk.customers.upsertSubject) {
+          const s = await sdk.customers.upsertSubject(cust.id, { kind: 'vehicle', schemaKey: 'automotive', fields });
+          subjectIds.push(s.id);
+        }
+      }
+      await sdk.customers.linkJob(job.id, cust.id, subjectIds);
+      await loadJobData();
+      setBanner({ kind: 'ok', text: `Saved ${cust.displayName} & ${subjectIds.length} vehicle${subjectIds.length === 1 ? '' : 's'} to Customer Directory!` });
+    } catch (e: any) {
+      setBanner({ kind: 'err', text: e?.message || 'Could not save customer' });
     } finally {
       setBusy(null);
     }
@@ -268,8 +568,11 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
     setBusy('Logging labor…');
     setBanner(null);
     try {
-      const lines: Array<{ description: string; quantity: number; unitPrice: number; kind: 'labor' | 'fee' }> = [
-        { description: laborDesc.trim(), quantity: hours, unitPrice: rate, kind: 'labor' },
+      const taggedVehicleIdx = jobVehicles.length > 1 ? jobVehicles.findIndex(v => v.id === workVehicleId) : -1;
+      const taggedVehicleId = taggedVehicleIdx >= 0 ? jobVehicles[taggedVehicleIdx].id : undefined;
+      const taggedVehicleLabel = taggedVehicleIdx >= 0 ? vehicleChipLabel(jobVehicles[taggedVehicleIdx], taggedVehicleIdx) : undefined;
+      const lines: Array<{ description: string; quantity: number; unitPrice: number; kind: 'labor' | 'fee'; vehicleId?: string }> = [
+        { description: laborDesc.trim(), quantity: hours, unitPrice: rate, kind: 'labor', ...(taggedVehicleId ? { vehicleId: taggedVehicleId } : {}) },
       ];
       if (includeBaseFee && defaultBaseFee > 0) {
         lines.push({ description: 'Base Diagnostic & Travel Fee', quantity: 1, unitPrice: defaultBaseFee, kind: 'fee' });
@@ -287,10 +590,14 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
           rate,
           includeBaseFee,
           baseFee: includeBaseFee ? defaultBaseFee : 0,
+          ...(taggedVehicleId ? { vehicleId: taggedVehicleId, vehicleLabel: taggedVehicleLabel } : {}),
           syncedToEstimate: syncToEstimate,
           created_at: new Date().toISOString(),
         },
       });
+      if (timer.lastCompletedHours && timer.appliedToLabor === false) {
+        await saveTimerRecord({ ...timer, appliedToLabor: true, updated_at: new Date().toISOString() });
+      }
       setLaborDesc('');
       setLaborHours('1');
       setIncludeBaseFee(false);
@@ -312,10 +619,13 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
     setBusy('Logging part to GlassExpense…');
     setBanner(null);
     try {
+      const taggedVehicleIdx = jobVehicles.length > 1 ? jobVehicles.findIndex(v => v.id === workVehicleId) : -1;
+      const taggedVehicleId = taggedVehicleIdx >= 0 ? jobVehicles[taggedVehicleIdx].id : undefined;
+      const taggedVehicleLabel = taggedVehicleIdx >= 0 ? vehicleChipLabel(jobVehicles[taggedVehicleIdx], taggedVehicleIdx) : undefined;
       if (cost > 0) {
         await sdk.expenses.create(job.id, {
           amount: Math.round(cost * qty * 100) / 100,
-          description: `Part: ${partName.trim()}${qty > 1 ? ` (x${qty})` : ''}`,
+          description: `Part: ${partName.trim()}${qty > 1 ? ` (x${qty})` : ''}${taggedVehicleLabel ? ` [${taggedVehicleLabel}]` : ''}`,
           entry_type: 'expense',
           date: new Date().toISOString().slice(0, 10),
           receiptFile: partReceipt,
@@ -323,7 +633,7 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
       }
       if (syncToEstimate && price > 0) {
         await sdk.jobs.appendEstimateItems(job.id, [
-          { description: `Part: ${partName.trim()}`, quantity: qty, unitPrice: price, kind: 'materials' },
+          { description: `Part: ${partName.trim()}`, quantity: qty, unitPrice: price, kind: 'materials', ...(taggedVehicleId ? { vehicleId: taggedVehicleId } : {}) },
         ]);
       }
       await sdk.records.put<PartLogRecord>({
@@ -335,6 +645,7 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
           quantity: qty,
           unitCost: cost,
           unitPrice: price,
+          ...(taggedVehicleId ? { vehicleId: taggedVehicleId, vehicleLabel: taggedVehicleLabel } : {}),
           syncedToExpense: cost > 0,
           syncedToEstimate: syncToEstimate && price > 0,
           created_at: new Date().toISOString(),
@@ -349,6 +660,43 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
       setBanner({ kind: 'ok', text: 'Part recorded in GE expenses & estimate draft.' });
     } catch (e: any) {
       setBanner({ kind: 'err', text: e?.message || 'Failed to log part' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleRecordPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sdk.jobs.recordPayment) {
+      setBanner({ kind: 'err', text: 'Update GlassExpense to enable direct payment sync.' });
+      return;
+    }
+    const amt = Number(payAmount) || (invoiceSummary?.balance ?? 0);
+    if (!(amt > 0)) {
+      setBanner({ kind: 'err', text: 'Enter a payment amount greater than $0.00 (or log labor/parts first).' });
+      return;
+    }
+    setBusy('Recording payment in GlassExpense…');
+    setBanner(null);
+    try {
+      const updated = await sdk.jobs.recordPayment(job.id, {
+        method: payMethod,
+        amount: amt,
+        date: payDate,
+        reference: payRef.trim() || undefined,
+      });
+      setInvoiceSummary(updated);
+      onPaymentChanged?.(job.id, updated);
+      setPayRef('');
+      setPayAmount(updated.balance > 0 ? updated.balance.toFixed(2) : '');
+      const methodLabel = updated.paymentMethods.find(m => m.key === payMethod)?.label || payMethod;
+      const docLabel = updated.docType === 'invoice' ? 'Invoice' : 'Estimate (not finalized)';
+      setBanner({
+        kind: 'ok',
+        text: `Recorded $${amt.toFixed(2)} via ${methodLabel} on ${docLabel} ${updated.invoiceNumber || ''} & synced income entry.`,
+      });
+    } catch (err: any) {
+      setBanner({ kind: 'err', text: err?.message || 'Failed to record payment' });
     } finally {
       setBusy(null);
     }
@@ -447,7 +795,30 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
       {/* Job Summary Card + Stage Stepper */}
       <div className="fa-glass" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div>
-          <div style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.02em' }}>{job.title}</div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.02em' }}>{job.title}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {linkedCustomer && customerHistory.length > 0 && (
+                <span style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 4,
+                  padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700,
+                  background: 'var(--fa-accent-soft)', color: 'var(--fa-accent)',
+                }}>
+                  Returning · {customerHistory.length} prior {customerHistory.length === 1 ? 'visit' : 'visits'}
+                </span>
+              )}
+              {invoiceSummary?.fullyPaid && (
+                <span style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 4,
+                  padding: '3px 10px', borderRadius: 999, fontSize: 11, fontWeight: 800,
+                  background: 'var(--fa-success-soft)', color: 'var(--fa-success)', letterSpacing: '0.04em',
+                }}>
+                  <CheckIcon size={12} />
+                  PAID{invoiceSummary.payments.length > 0 ? ` · ${(invoiceSummary.paymentMethods.find(m => m.key === invoiceSummary.payments[invoiceSummary.payments.length - 1].method)?.label || invoiceSummary.payments[invoiceSummary.payments.length - 1].method).toUpperCase()}` : ''}
+                </span>
+              )}
+            </div>
+          </div>
           <div style={{ fontSize: 13, color: 'var(--fa-text-muted)', marginTop: 3 }}>
             {[job.client_name, job.client_phone, job.client_address].filter(Boolean).join(' · ') || 'No customer details'}
           </div>
@@ -479,6 +850,104 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
             ))}
           </div>
         </div>
+
+        {/* Built-In Job Timer Bar */}
+        {(() => {
+          const elapsedMs = getElapsedMs(timer, nowMs);
+          const inc: TimerRoundingIncrement = timer.roundingIncrement ?? 0.25;
+          const previewHrs = computeBillableHours(elapsedMs, inc);
+          const isRunning = timer.status === 'running';
+          return (
+            <div style={{
+              display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+              padding: '10px 12px', borderRadius: 14, background: 'var(--fa-surface-subtle)', border: '1px solid var(--fa-border)',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{
+                  width: 8, height: 8, borderRadius: 99,
+                  background: isRunning ? '#10b981' : elapsedMs > 0 ? '#f59e0b' : 'var(--fa-text-soft)',
+                  boxShadow: isRunning ? '0 0 0 4px rgba(16,185,129,0.22)' : 'none',
+                }} />
+                <ClockIcon size={15} color="var(--fa-accent)" />
+                <div>
+                  <div style={{ fontFamily: 'ui-monospace, SFMono-Regular, monospace', fontWeight: 800, fontSize: 15, lineHeight: 1.1 }}>
+                    {formatElapsedClock(elapsedMs)}
+                    {previewHrs > 0 && (
+                      <span style={{ fontFamily: 'inherit', fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)', marginLeft: 8 }}>
+                        ≈ {previewHrs}h billable
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--fa-text-soft)', marginTop: 2 }}>
+                    {isRunning ? 'Running · auto-fills Labor Hours on Completed' : timer.status === 'paused' ? 'Paused' : elapsedMs > 0 ? 'Stopped · ready to log' : 'Auto-starts on Diagnosing / In Progress'}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {isRunning ? (
+                  <button type="button" className="fa-btn fa-btn-sm" style={{ padding: '5px 10px' }} onClick={() => void saveTimerRecord(pauseTimer(timer, stage))}>
+                    <PauseIcon size={13} />
+                    <span>Pause</span>
+                  </button>
+                ) : (
+                  <button type="button" className="fa-btn fa-btn-sm" style={{ padding: '5px 10px', color: 'var(--fa-accent)' }} onClick={() => void saveTimerRecord(startTimer(timer))}>
+                    <PlayIcon size={13} />
+                    <span>{elapsedMs > 0 ? 'Resume' : 'Start'}</span>
+                  </button>
+                )}
+                {previewHrs > 0 && (
+                  <button
+                    type="button"
+                    className="fa-btn fa-btn-sm"
+                    style={{ padding: '5px 9px' }}
+                    title="Copy tracked billable hours into Labor Hours"
+                    onClick={() => {
+                      setLaborHours(String(previewHrs));
+                      setActiveSection('work');
+                      setBanner({ kind: 'ok', text: `Filled ${previewHrs} hrs from job timer into Labor Hours.` });
+                    }}
+                  >
+                    Use {previewHrs}h
+                  </button>
+                )}
+                <select
+                  aria-label="Timer rounding increment"
+                  value={String(inc)}
+                  onChange={(e) => {
+                    const nextInc = Number(e.target.value) as TimerRoundingIncrement;
+                    const updated: JobTimerRecord = { ...timer, roundingIncrement: nextInc, updated_at: new Date().toISOString() };
+                    void saveTimerRecord(updated);
+                  }}
+                  style={{
+                    fontSize: 11, padding: '4px 6px', borderRadius: 8,
+                    border: '1px solid var(--fa-border)', background: 'var(--fa-glass-subtle)', color: 'var(--fa-text-muted)',
+                  }}
+                  title="Billable rounding increment"
+                >
+                  <option value="0.25">0.25h</option>
+                  <option value="0.1">0.1h</option>
+                  <option value="0.01">Exact</option>
+                </select>
+                {elapsedMs > 0 && (
+                  <button
+                    type="button"
+                    className="fa-btn fa-btn-sm"
+                    style={{ padding: '5px 8px', color: 'var(--fa-text-soft)' }}
+                    title="Reset timer"
+                    onClick={() => {
+                      if (window.confirm('Reset job timer to 00:00?')) {
+                        void saveTimerRecord(resetTimer(new Date(), inc));
+                      }
+                    }}
+                  >
+                    <RotateCcwIcon size={13} />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Status Banner */}
@@ -499,7 +968,7 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
       {/* Workspace Section Tabs */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
         {([
-          ['vehicle', 'Vehicle'],
+          ['vehicle', jobVehicles.length > 1 ? `Vehicles (${jobVehicles.length})` : 'Vehicle'],
           ['trip', `Trip (${jobTrips.length})`],
           ['photos', `Photos (${attachments.length})`],
           ['work', `Work (${laborLogs.length + partLogs.length})`],
@@ -524,9 +993,11 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
             <div style={{ fontWeight: 700, fontSize: 15 }}>Booking & Dispatch Info (from GE)</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12 }}>
               <div style={{ padding: 10, borderRadius: 12, background: 'var(--fa-glass-subtle)', border: '1px solid var(--fa-border)' }}>
-                <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', color: 'var(--fa-text-soft)' }}>Vehicle</div>
+                <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', color: 'var(--fa-text-soft)' }}>
+                  {jobVehicles.length > 1 ? `Vehicles (${jobVehicles.length})` : 'Vehicle'}
+                </div>
                 <div style={{ fontWeight: 600, marginTop: 2 }}>
-                  {[year || v.year, make || v.make, model || v.model, engine || v.engine].filter(Boolean).join(' ') || 'Not provided'}
+                  {jobVehicles.map((jv, idx) => [jv.year, jv.make, jv.model, jv.engine].filter(Boolean).join(' ') || (jobVehicles.length > 1 ? `Vehicle ${idx + 1}` : '')).filter(Boolean).join(' · ') || 'Not provided'}
                 </div>
               </div>
               <div style={{ padding: 10, borderRadius: 12, background: 'var(--fa-glass-subtle)', border: '1px solid var(--fa-border)' }}>
@@ -675,41 +1146,99 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
         </div>
       )}
 
-      {/* SECTION 1: VEHICLE & OCR */}
+      {/* SECTION 1: VEHICLE & OCR (MULTI-VEHICLE ENABLED) */}
       {activeSection === 'vehicle' && (
         <form onSubmit={handleSaveVehicle} className="fa-glass" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>Vehicle Identification</div>
-            <input
-              ref={ocrInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              style={{ display: 'none' }}
-              onChange={(e) => { const fl = e.target.files?.[0]; if (fl) void handleScanFile(fl); e.target.value = ''; }}
-            />
-            <button
-              type="button"
-              className="fa-btn fa-btn-primary fa-btn-sm"
-              disabled={Boolean(busy)}
-              onClick={() => ocrInputRef.current?.click()}
-            >
-              <ScanIcon size={14} />
-              <span>Scan VIN / Plate</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 7 }}>
+              <CarIcon size={16} color="var(--fa-accent)" />
+              <span>{jobVehicles.length > 1 ? `Vehicles on Job (${jobVehicles.length})` : 'Vehicle Identification'}</span>
+            </div>
+            <button type="button" className="fa-btn fa-btn-sm" onClick={handleAddJobVehicle} style={{ color: 'var(--fa-accent)' }}>
+              <PlusIcon size={13} />
+              <span>Add Vehicle</span>
             </button>
           </div>
 
+          {jobVehicles.length > 1 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {jobVehicles.map((jv, idx) => (
+                <div
+                  key={jv.id}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 4, borderRadius: 999,
+                    background: idx === safeVehicleIdx ? 'var(--fa-accent)' : 'var(--fa-surface-subtle)',
+                    color: idx === safeVehicleIdx ? '#fff' : 'var(--fa-text-muted)',
+                    border: '1px solid var(--fa-border)',
+                    padding: '4px 10px', fontSize: 12, fontWeight: 700,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => { setActiveVehicleIdx(idx); setWorkVehicleId(jv.id); }}
+                    style={{ background: 'none', border: 'none', color: 'inherit', font: 'inherit', cursor: 'pointer', padding: 0 }}
+                  >
+                    {vehicleChipLabel(jv, idx)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveJobVehicle(idx)}
+                    title={`Remove ${vehicleChipLabel(jv, idx)}`}
+                    style={{ background: 'none', border: 'none', color: 'inherit', opacity: 0.75, cursor: 'pointer', padding: '0 0 0 2px', display: 'flex' }}
+                  >
+                    <TrashIcon size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <input
+            ref={vinScanInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            style={{ display: 'none' }}
+            onChange={(e) => { const fl = e.target.files?.[0]; if (fl) void handleScanField(fl, 'vin'); e.target.value = ''; }}
+          />
+          <input
+            ref={plateScanInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            style={{ display: 'none' }}
+            onChange={(e) => { const fl = e.target.files?.[0]; if (fl) void handleScanField(fl, 'plate'); e.target.value = ''; }}
+          />
+          <input
+            ref={odoScanInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            style={{ display: 'none' }}
+            onChange={(e) => { const fl = e.target.files?.[0]; if (fl) void handleScanField(fl, 'odometer'); e.target.value = ''; }}
+          />
+
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>VIN (17 characters)</label>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <input
                 type="text"
                 value={vin}
-                onChange={(e) => setVin(normalizeVin(e.target.value))}
+                onChange={(e) => updateActiveVehicle({ vin: normalizeVin(e.target.value) })}
                 placeholder="1FTFW1E50KFA00000"
                 className="fa-input"
-                style={{ fontFamily: 'ui-monospace, SFMono-Regular, monospace', letterSpacing: '0.04em' }}
+                style={{ flex: '1 1 160px', fontFamily: 'ui-monospace, SFMono-Regular, monospace', letterSpacing: '0.04em' }}
               />
+              <button
+                type="button"
+                className="fa-btn fa-btn-primary fa-btn-sm"
+                disabled={Boolean(busy)}
+                onClick={() => vinScanInputRef.current?.click()}
+                title="Scan VIN photo"
+              >
+                <ScanIcon size={14} />
+                <span>Scan VIN</span>
+              </button>
               <button type="button" className="fa-btn fa-btn-sm" disabled={Boolean(busy) || vin.length !== 17} onClick={handleDecodeVin}>
                 <SparklesIcon size={14} />
                 <span>Decode</span>
@@ -717,40 +1246,173 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>License Plate</label>
-              <input type="text" value={plate} onChange={(e) => setPlate(e.target.value.toUpperCase())} placeholder="VA-ABC1234" className="fa-input" />
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input type="text" value={plate} onChange={(e) => updateActiveVehicle({ licensePlate: e.target.value.toUpperCase() })} placeholder="VA-ABC1234" className="fa-input" style={{ flex: 1, minWidth: 0 }} />
+                <button
+                  type="button"
+                  className="fa-btn fa-btn-sm"
+                  disabled={Boolean(busy)}
+                  onClick={() => plateScanInputRef.current?.click()}
+                  title="Scan license plate photo"
+                >
+                  <ScanIcon size={14} />
+                  <span>Scan</span>
+                </button>
+              </div>
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>Odometer (mi)</label>
-              <input type="number" inputMode="numeric" value={odometer} onChange={(e) => setOdometer(e.target.value)} placeholder="84250" className="fa-input" />
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input type="number" inputMode="numeric" value={odometer} onChange={(e) => updateActiveVehicle({ mileage: e.target.value })} placeholder="84250" className="fa-input" style={{ flex: 1, minWidth: 0 }} />
+                <button
+                  type="button"
+                  className="fa-btn fa-btn-sm"
+                  disabled={Boolean(busy)}
+                  onClick={() => odoScanInputRef.current?.click()}
+                  title="Scan odometer reading photo"
+                >
+                  <ScanIcon size={14} />
+                  <span>Scan</span>
+                </button>
+              </div>
             </div>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '90px 1fr 1fr', gap: 10 }}>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>Year</label>
-              <input type="text" value={year} onChange={(e) => setYear(e.target.value)} placeholder="2020" className="fa-input" />
+              <input type="text" value={year} onChange={(e) => updateActiveVehicle({ year: e.target.value })} placeholder="2020" className="fa-input" />
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>Make</label>
-              <input type="text" value={make} onChange={(e) => setMake(e.target.value)} placeholder="Ford" className="fa-input" />
+              <input type="text" value={make} onChange={(e) => updateActiveVehicle({ make: e.target.value })} placeholder="Ford" className="fa-input" />
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>Model</label>
-              <input type="text" value={model} onChange={(e) => setModel(e.target.value)} placeholder="F-150" className="fa-input" />
+              <input type="text" value={model} onChange={(e) => updateActiveVehicle({ model: e.target.value })} placeholder="F-150" className="fa-input" />
             </div>
           </div>
 
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>Engine / Drivetrain</label>
-            <input type="text" value={engine} onChange={(e) => setEngine(e.target.value)} placeholder="3.5L V6 EcoBoost" className="fa-input" />
+            <input type="text" value={engine} onChange={(e) => updateActiveVehicle({ engine: e.target.value })} placeholder="3.5L V6 EcoBoost" className="fa-input" />
           </div>
 
           <button type="submit" className="fa-btn fa-btn-primary" disabled={Boolean(busy)}>
-            Save & Sync to GlassExpense
+            {jobVehicles.length > 1 ? `Save All ${jobVehicles.length} Vehicles & Sync to GlassExpense` : 'Save & Sync to GlassExpense'}
           </button>
+
+          {/* Linked Customer Garage & Service History */}
+          {sdk.customers && (
+            <div style={{ marginTop: 4, paddingTop: 12, borderTop: '1px solid var(--fa-border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {linkedCustomer ? (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--fa-text)' }}>
+                      Customer Garage: {linkedCustomer.displayName} ({customerSubjects.filter(s => s.kind === 'vehicle' && !s.archived).length} saved)
+                    </div>
+                    {customerHistory.length > 0 && (
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button type="button" className="fa-chip" data-active={historyFilter === 'all'} onClick={() => setHistoryFilter('all')} style={{ padding: '2px 8px', fontSize: 10 }}>
+                          All ({customerHistory.length})
+                        </button>
+                        <button type="button" className="fa-chip" data-active={historyFilter === 'vehicle'} onClick={() => setHistoryFilter('vehicle')} style={{ padding: '2px 8px', fontSize: 10 }}>
+                          This Vehicle
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quick-load another saved vehicle from Customer's Garage onto this job */}
+                  {customerSubjects.filter(s => s.kind === 'vehicle' && !s.archived && !jobVehicles.some(jv => jv.id === s.id || (jv.vin && s.fields.vin && jv.vin === s.fields.vin))).length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                      <span style={{ fontSize: 11, color: 'var(--fa-text-soft)' }}>Add from garage:</span>
+                      {customerSubjects
+                        .filter(s => s.kind === 'vehicle' && !s.archived && !jobVehicles.some(jv => jv.id === s.id || (jv.vin && s.fields.vin && jv.vin === s.fields.vin)))
+                        .map(s => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            className="fa-chip"
+                            style={{ padding: '3px 9px', fontSize: 11, color: 'var(--fa-accent)' }}
+                            onClick={() => {
+                              setJobVehicles(prev => {
+                                const next = [...prev, {
+                                  id: s.id,
+                                  year: s.fields.year || '',
+                                  make: s.fields.make || '',
+                                  model: s.fields.model || '',
+                                  engine: s.fields.engine || '',
+                                  vin: s.fields.vin || '',
+                                  licensePlate: s.fields.license_plate || '',
+                                  mileage: s.fields.mileage || '',
+                                }];
+                                setActiveVehicleIdx(next.length - 1);
+                                setWorkVehicleId(s.id);
+                                return next;
+                              });
+                            }}
+                          >
+                            + {s.label}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+
+                  {/* Service History List */}
+                  {(() => {
+                    const activeYmm = [year, make, model].filter(Boolean).join(' ').toLowerCase();
+                    const shown = historyFilter === 'vehicle'
+                      ? customerHistory.filter(h =>
+                          h.subjectIds.includes(activeVehicle?.id)
+                          || (activeYmm && h.subjectLabels.some(l => l.toLowerCase().includes(activeYmm))),
+                        )
+                      : customerHistory;
+                    if (shown.length === 0) {
+                      return (
+                        <div style={{ fontSize: 11, color: 'var(--fa-text-soft)' }}>
+                          {customerHistory.length === 0 ? 'First recorded visit for this customer. Saving vehicles keeps their Garage updated.' : 'No prior visits match this specific vehicle.'}
+                        </div>
+                      );
+                    }
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--fa-text-soft)' }}>
+                          Past Service History
+                        </div>
+                        {shown.slice(0, 8).map(h => (
+                          <div key={h.jobId} style={{ padding: '8px 10px', borderRadius: 12, background: 'var(--fa-surface-subtle)', border: '1px solid var(--fa-border)', fontSize: 12 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontWeight: 700 }}>
+                              <span>{h.subjectLabels.join(', ') || h.title}</span>
+                              <span style={{ color: 'var(--fa-text-soft)', fontSize: 11 }}>{h.startDate || h.createdAt.slice(0, 10)}</span>
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--fa-text-muted)', marginTop: 2 }}>
+                              {[
+                                h.services.length ? h.services.join(', ') : h.title,
+                                h.mileage ? `${Number(h.mileage).toLocaleString()} mi` : '',
+                                h.grandTotal ? `$${h.grandTotal.toFixed(2)}${h.invoiceStatus ? ` (${h.invoiceStatus})` : ''}` : '',
+                              ].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
+                </>
+              ) : (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 11, color: 'var(--fa-text-soft)' }}>Not linked to a recurring Customer profile yet.</span>
+                  <button type="button" className="fa-btn fa-btn-sm" disabled={Boolean(busy)} onClick={() => void handleSaveAsCustomer()}>
+                    <PlusIcon size={13} />
+                    <span>Save Customer &amp; Garage</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </form>
       )}
 
@@ -835,8 +1497,25 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <label className="fa-glass" style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
             <input type="checkbox" checked={syncToEstimate} onChange={(e) => setSyncToEstimate(e.target.checked)} />
-            <span>Auto-append logged parts & labor to GlassExpense Estimate draft</span>
+            <span>Auto-append logged parts &amp; labor to GlassExpense Estimate draft</span>
           </label>
+
+          {jobVehicles.length > 1 && (
+            <div className="fa-glass" style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--fa-text-muted)' }}>Assign New Labor / Parts To:</span>
+              <select
+                value={workVehicleId}
+                onChange={(e) => setWorkVehicleId(e.target.value)}
+                className="fa-input"
+                style={{ width: 'auto', minWidth: 180, padding: '6px 10px', fontSize: 12 }}
+              >
+                {jobVehicles.map((jv, idx) => (
+                  <option key={jv.id} value={jv.id}>{vehicleChipLabel(jv, idx)}</option>
+                ))}
+                <option value="">General / All Vehicles</option>
+              </select>
+            </div>
+          )}
 
           {/* Labor Form */}
           <form onSubmit={handleAddLabor} className="fa-glass" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -844,17 +1523,27 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
             <input type="text" value={laborDesc} onChange={(e) => setLaborDesc(e.target.value)} placeholder="Work performed (e.g. Front pads & rotors replacement)" className="fa-input" required />
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <div>
-                <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>Hours</label>
-                <input type="number" step="0.25" min="0.25" value={laborHours} onChange={(e) => setLaborHours(e.target.value)} className="fa-input" />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)' }}>Hours</label>
+                  {timer.lastCompletedHours && timer.appliedToLabor === false && (
+                    <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--fa-success)' }}>From timer</span>
+                  )}
+                </div>
+                <input type="number" step="0.01" min="0.01" value={laborHours} onChange={(e) => setLaborHours(e.target.value)} className="fa-input" />
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>Rate ($/hr)</label>
                 <input type="number" step="1" min="0" value={laborRate} onChange={(e) => setLaborRate(e.target.value)} className="fa-input" />
               </div>
             </div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--fa-text-muted)', cursor: 'pointer' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--fa-text-muted)', cursor: 'pointer', flexWrap: 'wrap' }}>
               <input type="checkbox" checked={includeBaseFee} onChange={(e) => setIncludeBaseFee(e.target.checked)} />
-              <span>Include Base Diagnostic & Travel Fee (${defaultBaseFee})</span>
+              <span>Include Base Diagnostic &amp; Travel Fee (${defaultBaseFee}) — added to Fees, Tax &amp; Totals</span>
+              {laborLogs.some(l => l.data.includeBaseFee && (l.data.baseFee || 0) > 0) && (
+                <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: 'var(--fa-success-soft)', color: 'var(--fa-success)' }}>
+                  Already added
+                </span>
+              )}
             </label>
             <button type="submit" className="fa-btn fa-btn-primary fa-btn-sm" disabled={Boolean(busy)}>
               <PlusIcon size={14} />
@@ -898,6 +1587,123 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
             </button>
           </form>
 
+          {/* Payment & Mark Paid -> GlassExpense Invoice/Estimate Sync */}
+          {sdk.jobs.recordPayment && (
+            <form onSubmit={handleRecordPayment} className="fa-glass" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <DollarIcon size={16} color="var(--fa-success)" />
+                  <span>Payment Status</span>
+                </div>
+                {invoiceSummary && (
+                  <span style={{
+                    fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 999,
+                    background: invoiceSummary.fullyPaid ? 'var(--fa-success-soft)' : 'var(--fa-surface-subtle)',
+                    color: invoiceSummary.fullyPaid ? 'var(--fa-success)' : 'var(--fa-text-muted)',
+                    border: '1px solid var(--fa-border)',
+                  }}>
+                    {invoiceSummary.fullyPaid
+                      ? `Paid ($${invoiceSummary.paid.toFixed(2)})`
+                      : invoiceSummary.grandTotal > 0
+                        ? `Due $${invoiceSummary.balance.toFixed(2)} of $${invoiceSummary.grandTotal.toFixed(2)}`
+                        : 'Unpaid'}
+                  </span>
+                )}
+              </div>
+
+              {invoiceSummary?.payments && invoiceSummary.payments.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 10px', borderRadius: 12, background: 'var(--fa-success-soft)', fontSize: 12 }}>
+                  {invoiceSummary.payments.map(p => {
+                    const label = invoiceSummary.paymentMethods.find(m => m.key === p.method)?.label || p.method;
+                    return (
+                      <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, color: 'var(--fa-success)', fontWeight: 600 }}>
+                        <span>{label}{p.reference ? ` (${p.reference})` : ''} · {p.date}</span>
+                        <span>${p.amount.toFixed(2)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(!invoiceSummary || !invoiceSummary.fullyPaid) && (
+                <>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 5 }}>Payment Method</label>
+                    <div className="fa-scroll-row">
+                      {(() => {
+                        const base = invoiceSummary?.paymentMethods?.length
+                          ? [
+                              ...invoiceSummary.paymentMethods.filter(m => m.enabled),
+                              ...invoiceSummary.paymentMethods.filter(m => !m.enabled),
+                            ]
+                          : [
+                              { key: 'cash', label: 'Cash', enabled: true },
+                              { key: 'zelle', label: 'Zelle', enabled: true },
+                              { key: 'venmo', label: 'Venmo', enabled: true },
+                              { key: 'cashapp', label: 'Cash App', enabled: true },
+                              { key: 'paypal', label: 'PayPal', enabled: true },
+                              { key: 'check', label: 'Check', enabled: true },
+                              { key: 'other', label: 'Other', enabled: true },
+                            ];
+                        return base.map(m => (
+                          <button
+                            key={m.key}
+                            type="button"
+                            className="fa-chip"
+                            data-active={payMethod === m.key}
+                            onClick={() => setPayMethod(m.key)}
+                          >
+                            {payMethod === m.key && <CheckIcon size={12} />}
+                            {m.label}
+                          </button>
+                        ));
+                      })()}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>Amount ($)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={payAmount}
+                        onChange={(e) => setPayAmount(e.target.value)}
+                        placeholder={invoiceSummary?.balance ? invoiceSummary.balance.toFixed(2) : '0.00'}
+                        className="fa-input"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 4 }}>Payment Date</label>
+                      <input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} className="fa-input" required />
+                    </div>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={payRef}
+                    onChange={(e) => setPayRef(e.target.value)}
+                    placeholder="Optional reference (e.g. Check #1042 or Zelle confirmation)"
+                    className="fa-input"
+                  />
+
+                  <div style={{ fontSize: 11, color: 'var(--fa-text-soft)' }}>
+                    {invoiceSummary?.docType === 'invoice'
+                      ? 'Syncs payment to your GlassExpense Final Invoice & records job income.'
+                      : 'Marks the GlassExpense Estimate as Paid & records job income without finalizing it.'}
+                  </div>
+
+                  <button type="submit" className="fa-btn fa-btn-primary fa-btn-sm" disabled={Boolean(busy)}>
+                    <CheckIcon size={14} />
+                    <span>Mark Paid &amp; Sync to GlassExpense{payAmount ? ` ($${Number(payAmount).toFixed(2)})` : ''}</span>
+                  </button>
+                </>
+              )}
+            </form>
+          )}
+
           {/* Logged Items History */}
           {(laborLogs.length > 0 || partLogs.length > 0) && (
             <div className="fa-glass" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -907,7 +1713,10 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
                   <div>
                     <div style={{ fontWeight: 600 }}>{l.data.description}</div>
                     <div style={{ fontSize: 11, color: 'var(--fa-text-muted)' }}>
-                      {l.data.hours}h × ${l.data.rate}/hr{l.data.syncedToEstimate ? ' · In Estimate' : ''}
+                      {l.data.hours}h × ${l.data.rate}/hr
+                      {l.data.includeBaseFee && (l.data.baseFee || 0) > 0 ? ` + $${l.data.baseFee} Base Fee` : ''}
+                      {l.data.vehicleLabel ? ` · ${l.data.vehicleLabel}` : ''}
+                      {l.data.syncedToEstimate ? ' · In Estimate' : ''}
                     </div>
                   </div>
                   <div style={{ fontWeight: 700 }}>${(l.data.hours * l.data.rate + (l.data.baseFee || 0)).toFixed(2)}</div>
@@ -918,7 +1727,9 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
                   <div>
                     <div style={{ fontWeight: 600 }}>{p.data.name} (×{p.data.quantity})</div>
                     <div style={{ fontSize: 11, color: 'var(--fa-text-muted)' }}>
-                      Cost ${(p.data.unitCost * p.data.quantity).toFixed(2)}{p.data.syncedToEstimate ? ' · In Estimate' : ''}
+                      Cost ${(p.data.unitCost * p.data.quantity).toFixed(2)}
+                      {p.data.vehicleLabel ? ` · ${p.data.vehicleLabel}` : ''}
+                      {p.data.syncedToEstimate ? ' · In Estimate' : ''}
                     </div>
                   </div>
                   <div style={{ fontWeight: 700 }}>${(p.data.unitPrice * p.data.quantity).toFixed(2)}</div>

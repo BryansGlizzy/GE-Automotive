@@ -3,8 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { injectLiquidGlassStyles } from './styles';
 import {
   JOB_STAGES,
-  type AppRecordView, type GeAddonSdk, type JobStage, type JobStatusRecord,
-  type JobView, type MileageTripRecord, type ServiceVehicleRecord,
+  type AppRecordView, type GeAddonSdk, type JobInvoiceSummary, type JobStage, type JobStatusRecord,
+  type JobTimerRecord, type JobView, type MileageTripRecord, type ServiceVehicleRecord,
 } from './types';
 import JobsView from './components/JobsView';
 import JobWorkspace from './components/JobWorkspace';
@@ -99,6 +99,8 @@ export function App({ sdk }: { sdk: GeAddonSdk }) {
   const [tab, setTab] = useState<Tab>('jobs');
   const [jobs, setJobs] = useState<JobView[]>([]);
   const [stages, setStages] = useState<Record<string, JobStage>>({});
+  const [timers, setTimers] = useState<Record<string, JobTimerRecord>>({});
+  const [payments, setPayments] = useState<Record<string, JobInvoiceSummary>>({});
   const [vehicles, setVehicles] = useState<AppRecordView<ServiceVehicleRecord>[]>([]);
   const [selectedJob, setSelectedJob] = useState<JobView | null>(null);
   const [tripPrefillJob, setTripPrefillJob] = useState<JobView | null>(null);
@@ -128,17 +130,31 @@ export function App({ sdk }: { sdk: GeAddonSdk }) {
       const list = await sdk.jobs.list();
       setJobs(list);
       const stageMap: Record<string, JobStage> = {};
+      const timerMap: Record<string, JobTimerRecord> = {};
+      const paymentMap: Record<string, JobInvoiceSummary> = {};
       await Promise.all(
         list.filter(j => !j.is_archived && !j.locked && j.mode === 'budget').slice(0, 30).map(async (j) => {
           try {
-            const recs = await sdk.records.list<JobStatusRecord>('job', j.id, 'job_status');
+            const [recs, tRecs, pSum] = await Promise.all([
+              sdk.records.list<JobStatusRecord>('job', j.id, 'job_status'),
+              sdk.records.list<JobTimerRecord>('job', j.id, 'job_timer'),
+              sdk.jobs.getInvoiceSummary ? sdk.jobs.getInvoiceSummary(j.id).catch(() => null) : Promise.resolve(null),
+            ]);
             if (recs[0]?.data?.stage && JOB_STAGES.some(s => s.id === recs[0].data.stage)) {
               stageMap[j.id] = recs[0].data.stage;
+            }
+            if (tRecs[0]?.data) {
+              timerMap[j.id] = tRecs[0].data;
+            }
+            if (pSum) {
+              paymentMap[j.id] = pSum;
             }
           } catch { /* default scheduled */ }
         }),
       );
       setStages(stageMap);
+      setTimers(timerMap);
+      setPayments(paymentMap);
     } finally {
       setLoading(false);
     }
@@ -240,12 +256,15 @@ export function App({ sdk }: { sdk: GeAddonSdk }) {
       <main className="fa-container">
         {selectedJob ? (
           <JobWorkspace
+            key={selectedJob.id}
             sdk={sdk}
             job={selectedJob}
             vehicles={vehicles}
             initialStage={stages[selectedJob.id] || 'scheduled'}
             onBack={() => setSelectedJob(null)}
             onStageChanged={(jobId, next) => setStages(prev => ({ ...prev, [jobId]: next }))}
+            onTimerChanged={(jobId, next) => setTimers(prev => ({ ...prev, [jobId]: next }))}
+            onPaymentChanged={(jobId, next) => setPayments(prev => ({ ...prev, [jobId]: next }))}
             onJobUpdated={(updated) => {
               setSelectedJob(updated);
               setJobs(prev => prev.map(j => (j.id === updated.id ? updated : j)));
@@ -255,6 +274,8 @@ export function App({ sdk }: { sdk: GeAddonSdk }) {
           <JobsView
             jobs={jobs}
             stages={stages}
+            timers={timers}
+            payments={payments}
             loading={loading}
             onRefresh={() => void loadJobs()}
             onSelectJob={(j) => setSelectedJob(j)}
