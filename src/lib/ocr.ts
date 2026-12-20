@@ -321,9 +321,34 @@ async function fileToResizedBlob(file: File | Blob, maxDim = 1600): Promise<Blob
   }
 }
 
+/** Human-friendly label for the active OCR/barcode engine and timing. */
+export function formatOcrEngineLabel(res: OcrResult): string {
+  const base = res.source === 'ai_vision'
+    ? 'AI Vision'
+    : res.source === 'barcode'
+      ? 'Barcode (ZXing)'
+      : res.source === 'paddleocr'
+        ? 'PaddleOCR'
+        : 'Tesseract fallback';
+  if (typeof res.durationMs === 'number' && res.durationMs > 0) {
+    const t = res.durationMs >= 1000 ? `${(res.durationMs / 1000).toFixed(1)}s` : `${res.durationMs}ms`;
+    return `${base} · ${t}`;
+  }
+  return base;
+}
+
+/** Compact diagnostic suffix when an on-device engine errored or fell back (helpful on mobile devices without DevTools). */
+export function formatOcrDiagnosticSuffix(res: OcrResult): string {
+  const notes: string[] = [];
+  if (res.paddleError) notes.push(`PaddleOCR: ${res.paddleError.slice(0, 90)}`);
+  if (res.barcodeError) notes.push(`Barcode: ${res.barcodeError.slice(0, 90)}`);
+  if (res.tesseractError) notes.push(`Tesseract: ${res.tesseractError.slice(0, 90)}`);
+  return notes.length ? ` [${notes.join(' | ')}]` : '';
+}
+
 /**
- * Primary: Host-executed AI Vision via `sdk.ai.vision()` (addon never sees the user's API key; skipped when local Tesseract is selected).
- * Fallback: On-device Tesseract.js via `sdk.ai.ocrTextLocal()`.
+ * Primary: Host-executed AI Vision via `sdk.ai.vision()` (addon never sees the user's API key; skipped when on-device OCR is selected).
+ * On-device: ZXing Barcode → PaddleOCR PP-OCRv4 (ONNX) → Tesseract.js fallback via `sdk.ai.ocrLocalDetailed()` / `sdk.ai.ocrTextLocal()`.
  * Results are strictly scoped to `target` so scanning a VIN can never overwrite Plate or Odometer.
  */
 export async function scanVehicleImage(
@@ -334,7 +359,7 @@ export async function scanVehicleImage(
   const prepared = await fileToResizedBlob(file, 1600);
   let fallbackReason: string | undefined;
 
-  // 1. Try AI Vision via host SDK if configured AND user did not select on-device Tesseract
+  // 1. Try AI Vision via host SDK if configured AND user did not select on-device OCR
   try {
     const profile = await sdk.ai.getSettings();
     const canUseCloud = !profile?.use_on_device_ai && (profile?.configured || Boolean(profile?.api_key));
@@ -344,13 +369,26 @@ export async function scanVehicleImage(
       const parsed = JSON.parse(cleaned);
       const out = sanitizeAiOcrResult(parsed, target);
       if (out.vin || out.license_plate || out.odometer) return out;
-      fallbackReason = 'AI Vision found no match; tried local Tesseract.';
+      fallbackReason = 'AI Vision found no match; tried on-device OCR.';
     }
   } catch (err: any) {
-    fallbackReason = err?.message ? `AI Vision unavailable (${err.message}); used local Tesseract.` : 'AI Vision failed; used local Tesseract.';
+    fallbackReason = err?.message ? `AI Vision unavailable (${err.message}); used on-device OCR.` : 'AI Vision failed; used on-device OCR.';
   }
 
   // 2. Local on-device Barcode + PaddleOCR PP-OCRv4 (with Tesseract fallback), strictly target-scoped
+  if (sdk.ai.ocrLocalDetailed) {
+    const detailed = await sdk.ai.ocrLocalDetailed(prepared, { target });
+    return {
+      source: detailed.engine,
+      ...extractFromRawText(detailed.text || '', target),
+      durationMs: detailed.durationMs,
+      ...(fallbackReason ? { fallbackReason } : {}),
+      ...(detailed.barcodeError ? { barcodeError: detailed.barcodeError } : {}),
+      ...(detailed.paddleError ? { paddleError: detailed.paddleError } : {}),
+      ...(detailed.tesseractError ? { tesseractError: detailed.tesseractError } : {}),
+    };
+  }
+
   const rawText = await sdk.ai.ocrTextLocal(prepared, { target });
   return {
     source: 'tesseract',

@@ -7,7 +7,7 @@ import {
   type OsmSettingsRecord, type PartLogRecord, type PhotoCategory, type ServiceVehicleRecord, type TimerRoundingIncrement,
 } from '../types';
 import { decodeVin, isValidVinFormat, normalizeVin } from '../lib/vin';
-import { scanVehicleImage } from '../lib/ocr';
+import { formatOcrDiagnosticSuffix, formatOcrEngineLabel, scanVehicleImage } from '../lib/ocr';
 import { locateCurrentAddress } from '../lib/location';
 import { calculateDrivingRoute } from '../lib/osm';
 import {
@@ -309,11 +309,12 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
 
   const handleScanField = async (file: File, target: 'vin' | 'plate' | 'odometer') => {
     const label = target === 'vin' ? 'VIN' : target === 'plate' ? 'License Plate' : 'Odometer';
-    setBusy(`Scanning ${label} (AI Vision → Tesseract)…`);
+    setBusy(`Scanning ${label} (On-Device OCR / Barcode)…`);
     setBanner(null);
     try {
       const res = await scanVehicleImage(sdk, file, target);
-      const engineLabel = res.source === 'ai_vision' ? 'AI Vision' : 'Tesseract';
+      const engineLabel = formatOcrEngineLabel(res);
+      const diag = formatOcrDiagnosticSuffix(res);
 
       const vehTag = jobVehicles.length > 1 ? `[${vehicleChipLabel(activeVehicle, safeVehicleIdx)}] ` : '';
       // Attach the scan photo automatically to the job under the matching category
@@ -346,22 +347,22 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
             setBanner({ kind: 'err', text: `Read partial VIN "${res.vin}" via ${engineLabel} — verify all 17 characters.` });
           }
         } else {
-          setBanner({ kind: 'err', text: `Photo attached, but no 17-character VIN could be read clearly (${engineLabel}). Type or retry closer.` });
+          setBanner({ kind: 'err', text: `Photo attached, but no 17-character VIN could be read clearly (${engineLabel}).${diag} Type or retry closer.` });
         }
       } else if (target === 'plate') {
         if (res.license_plate) {
           const fullPlate = res.state && !res.license_plate.startsWith(`${res.state}-`) ? `${res.state}-${res.license_plate}` : res.license_plate;
           updateActiveVehicle({ licensePlate: fullPlate });
-          setBanner({ kind: 'ok', text: `Scanned Plate ${fullPlate} via ${engineLabel}.` });
+          setBanner({ kind: 'ok', text: `Scanned Plate ${fullPlate} via ${engineLabel}.${diag}` });
         } else {
-          setBanner({ kind: 'err', text: `Photo attached, but no license plate could be read clearly (${engineLabel}). Type or retry.` });
+          setBanner({ kind: 'err', text: `Photo attached, but no license plate could be read clearly (${engineLabel}).${diag} Type or retry.` });
         }
       } else {
         if (res.odometer) {
           updateActiveVehicle({ mileage: res.odometer });
-          setBanner({ kind: 'ok', text: `Scanned Odometer ${Number(res.odometer).toLocaleString()} mi via ${engineLabel}.` });
+          setBanner({ kind: 'ok', text: `Scanned Odometer ${Number(res.odometer).toLocaleString()} mi via ${engineLabel}.${diag}` });
         } else {
-          setBanner({ kind: 'err', text: `Photo attached, but no odometer reading could be read clearly (${engineLabel}). Type or retry.` });
+          setBanner({ kind: 'err', text: `Photo attached, but no odometer reading could be read clearly (${engineLabel}).${diag} Type or retry.` });
         }
       }
       await loadJobData();

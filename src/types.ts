@@ -34,7 +34,7 @@ export interface DecodedVin {
 export type OcrTarget = 'vin' | 'plate' | 'odometer' | 'any';
 
 export interface OcrResult {
-  source: 'ai_vision' | 'tesseract';
+  source: 'ai_vision' | 'barcode' | 'paddleocr' | 'tesseract';
   target: OcrTarget;
   vin: string;
   vinChecksumValid?: boolean;
@@ -42,7 +42,11 @@ export interface OcrResult {
   state: string;
   odometer: string;
   rawText?: string;
+  durationMs?: number;
   fallbackReason?: string;
+  barcodeError?: string;
+  paddleError?: string;
+  tesseractError?: string;
 }
 
 export interface JobStatusRecord {
@@ -358,6 +362,15 @@ export interface GeAddonSdk {
     getSettings: () => Promise<{ configured?: boolean; api_key?: string; base_url?: string; model?: string; use_on_device_ai?: boolean } | null>;
     vision: (input: { image: File | Blob; prompt: string; json?: boolean }) => Promise<{ content: string }>;
     ocrTextLocal: (file: File | Blob, opts?: { target?: OcrTarget; scanBarcodes?: boolean }) => Promise<string>;
+    ocrLocalDetailed?: (file: File | Blob, opts?: { target?: OcrTarget; scanBarcodes?: boolean }) => Promise<{
+      text: string;
+      engine: 'barcode' | 'paddleocr' | 'tesseract';
+      durationMs: number;
+      barcodes: Array<{ format: string; text: string }>;
+      barcodeError?: string;
+      paddleError?: string;
+      tesseractError?: string;
+    }>;
     scanBarcodes?: (file: File | Blob) => Promise<Array<{ format: string; text: string }>>;
   };
   tax: {

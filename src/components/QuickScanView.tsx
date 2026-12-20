@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import type { DecodedVin, GeAddonSdk, JobVehicleEntry, JobView } from '../types';
-import { scanVehicleImage } from '../lib/ocr';
+import { formatOcrDiagnosticSuffix, formatOcrEngineLabel, scanVehicleImage } from '../lib/ocr';
 import { decodeVin, isValidVinFormat, normalizeVin } from '../lib/vin';
 import { CameraIcon, ScanIcon, SparklesIcon } from './Icons';
 
@@ -27,11 +27,12 @@ export default function QuickScanView({ sdk, jobs, onAttached }: Props) {
 
   const handleScan = async (file: File, target: 'vin' | 'plate' | 'odometer') => {
     const label = target === 'vin' ? 'VIN' : target === 'plate' ? 'License Plate' : 'Odometer';
-    setBusy(`Scanning ${label} (AI Vision → Tesseract)…`);
+    setBusy(`Scanning ${label} (On-Device OCR / Barcode)…`);
     setMsg(null);
     try {
       const res = await scanVehicleImage(sdk, file, target);
-      const engine = res.source === 'ai_vision' ? 'AI Vision' : 'Tesseract';
+      const engine = formatOcrEngineLabel(res);
+      const diag = formatOcrDiagnosticSuffix(res);
       if (target === 'vin') {
         if (res.vin) {
           setVin(res.vin);
@@ -48,22 +49,22 @@ export default function QuickScanView({ sdk, jobs, onAttached }: Props) {
             setMsg(`Partial VIN "${res.vin}" (${engine}) — verify 17 chars.`);
           }
         } else {
-          setMsg(`No VIN clearly read (${engine}). Try closer or type manually.`);
+          setMsg(`No VIN clearly read (${engine}).${diag} Try closer or type manually.`);
         }
       } else if (target === 'plate') {
         if (res.license_plate) {
           const fullPlate = res.state && !res.license_plate.startsWith(`${res.state}-`) ? `${res.state}-${res.license_plate}` : res.license_plate;
           setPlate(fullPlate);
-          setMsg(`Extracted Plate ${fullPlate} (${engine})`);
+          setMsg(`Extracted Plate ${fullPlate} (${engine})${diag}`);
         } else {
-          setMsg(`No license plate clearly read (${engine}).`);
+          setMsg(`No license plate clearly read (${engine}).${diag}`);
         }
       } else {
         if (res.odometer) {
           setOdometer(res.odometer);
-          setMsg(`Extracted Odometer ${Number(res.odometer).toLocaleString()} mi (${engine})`);
+          setMsg(`Extracted Odometer ${Number(res.odometer).toLocaleString()} mi (${engine})${diag}`);
         } else {
-          setMsg(`No odometer reading clearly read (${engine}).`);
+          setMsg(`No odometer reading clearly read (${engine}).${diag}`);
         }
       }
     } catch (e: any) {
