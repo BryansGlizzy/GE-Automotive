@@ -13,6 +13,23 @@ const PLATE_NOISE_WORDS = new Set([
   'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
 ]);
 
+const US_STATE_NAMES: Array<[string, string]> = [
+  ['NORTH CAROLINA', 'NC'], ['SOUTH CAROLINA', 'SC'], ['NORTH DAKOTA', 'ND'], ['SOUTH DAKOTA', 'SD'],
+  ['WEST VIRGINIA', 'WV'], ['NEW HAMPSHIRE', 'NH'], ['NEW JERSEY', 'NJ'], ['NEW MEXICO', 'NM'],
+  ['NEW YORK', 'NY'], ['RHODE ISLAND', 'RI'], ['DISTRICT OF COLUMBIA', 'DC'],
+  ['ALABAMA', 'AL'], ['ALASKA', 'AK'], ['ARIZONA', 'AZ'], ['ARKANSAS', 'AR'], ['CALIFORNIA', 'CA'],
+  ['COLORADO', 'CO'], ['CONNECTICUT', 'CT'], ['DELAWARE', 'DE'], ['FLORIDA', 'FL'], ['GEORGIA', 'GA'],
+  ['HAWAII', 'HI'], ['IDAHO', 'ID'], ['ILLINOIS', 'IL'], ['INDIANA', 'IN'], ['IOWA', 'IA'],
+  ['KANSAS', 'KS'], ['KENTUCKY', 'KY'], ['LOUISIANA', 'LA'], ['MAINE', 'ME'], ['MARYLAND', 'MD'],
+  ['MASSACHUSETTS', 'MA'], ['MICHIGAN', 'MI'], ['MINNESOTA', 'MN'], ['MISSISSIPPI', 'MS'],
+  ['MISSOURI', 'MO'], ['MONTANA', 'MT'], ['NEBRASKA', 'NE'], ['NEVADA', 'NV'], ['OHIO', 'OH'],
+  ['OKLAHOMA', 'OK'], ['OREGON', 'OR'], ['PENNSYLVANIA', 'PA'], ['TENNESSEE', 'TN'], ['TEXAS', 'TX'],
+  ['UTAH', 'UT'], ['VERMONT', 'VT'], ['VIRGINIA', 'VA'], ['WASHINGTON', 'WA'], ['WISCONSIN', 'WI'],
+  ['WYOMING', 'WY'],
+];
+
+const SERIAL_DIGIT_MAP: Record<string, string> = { S: '5', B: '8', Z: '2', G: '6', D: '0', L: '1', T: '7' };
+
 /** Repairs common OCR misreads in VIN candidates (O/Q -> 0, I -> 1) before standard VIN normalization. */
 export function repairVinCandidate(raw: string): string {
   const repaired = raw
@@ -23,15 +40,27 @@ export function repairVinCandidate(raw: string): string {
   return normalizeVin(repaired);
 }
 
+/** Attempts to repair a 17-char VIN candidate using serial-digit normalization (indices 11..16) against the ISO 3779 check digit.
+ * Avoids mutating WMI/VDS positions so multi-error reads never falsely pass checksum validation. */
+function tryRepairVinChecksum(vin: string): string | null {
+  if (vin.length !== 17) return null;
+  if (isValidVinChecksum(vin)) return vin;
+
+  // Repair common letter->digit confusions in the 6-digit sequential serial number (indices 11..16)
+  const serialFixed = vin.slice(0, 11) + vin.slice(11).replace(/[SBZGDTL]/g, ch => SERIAL_DIGIT_MAP[ch] || ch);
+  if (serialFixed !== vin && isValidVinChecksum(serialFixed)) return serialFixed;
+  return null;
+}
+
 /** Extracts the best 17-char VIN from raw OCR text, preferring checksum-valid candidates. */
 export function extractVinFromText(text: string): string {
   const upper = String(text || '').toUpperCase();
   const candidates: string[] = [];
 
-  // 1. Explicit "VIN ..." labeled match first
-  const labeled = upper.match(/V\s*I\s*N[\s:#-]*([A-Z0-9\s-]{17,24})/g) || [];
+  // 1. Explicit "VIN ..." / "UIN ..." labeled match first (PP-OCRv4 sometimes reads dot-matrix "VIN:" as "UIN:")
+  const labeled = upper.match(/[VU]\s*I\s*N[\s:#-]*([A-Z0-9\s-]{17,24})/g) || [];
   for (const m of labeled) {
-    const after = m.replace(/^V\s*I\s*N[\s:#-]*/i, '');
+    const after = m.replace(/^[VU]\s*I\s*N[\s:#-]*/i, '');
     const clean = repairVinCandidate(after);
     if (clean.length === 17) candidates.push(clean);
   }
@@ -63,26 +92,46 @@ export function extractVinFromText(text: string): string {
   );
   const validChecksum = unique.find(c => isValidVinChecksum(c));
   if (validChecksum) return validChecksum;
-  return unique[0] || '';
+  for (const c of unique) {
+    const repaired = tryRepairVinChecksum(c);
+    if (repaired) return repaired;
+  }
+  if (!unique[0]) return '';
+  // Apply serial-digit normalization on best fallback candidate so e.g. ...HS42564 -> ...H542564
+  return unique[0].slice(0, 11) + unique[0].slice(11).replace(/[SBZGDTL]/g, ch => SERIAL_DIGIT_MAP[ch] || ch);
 }
+
+/** Detects a 2-letter US state abbreviation from full state names visible on a license plate. */
+export function extractStateFromText(text: string): string {
+  const upper = String(text || '').toUpperCase().replace(/[^A-Z\s]/g, ' ');
+  for (const [name, abbr] of US_STATE_NAMES) {
+    if (upper.includes(name)) return abbr;
+  }
+  return '';
+}
+
+const isDecalSerial = (alnum: string): boolean => /^[A-Z]{2}\d{6,9}$/.test(alnum);
 
 /** Extracts the most plausible license plate token from raw OCR text. */
 export function extractPlateFromText(text: string, excludeVin = ''): string {
   const upper = String(text || '').toUpperCase();
   const lines = upper.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  const mixedCandidates: string[] = [];
+  const scored: Array<{ value: string; score: number }> = [];
   const fallbackCandidates: string[] = [];
 
   for (const line of lines) {
-    // Check two-part spaced/hyphenated plates like "ABC 1234", "VAA-4821", or "VA-KTR4821"
+    // Check two-part spaced/hyphenated plates like "UMZ-7947", "VUB-7751", "ABC 1234", or "VA-KTR4821"
     const spaced = line.match(/\b([A-Z0-9]{2,4})[\s-]+([A-Z0-9]{2,7})\b/g) || [];
     for (const m of spaced) {
       const joined = m.replace(/\s+/g, '-').replace(/[^A-Z0-9-]/g, '');
       const alnum = joined.replace(/-/g, '');
       const parts = joined.split('-');
       if (parts.some(p => PLATE_NOISE_WORDS.has(p))) continue;
-      if (alnum.length >= 5 && alnum.length <= 10 && alnum !== excludeVin && /[A-Z]/.test(alnum) && /[0-9]/.test(alnum)) {
-        mixedCandidates.push(joined);
+      if (isDecalSerial(alnum)) continue;
+      if (alnum.length >= 5 && alnum.length <= 8 && alnum !== excludeVin && /[A-Z]/.test(alnum) && /[0-9]/.test(alnum)) {
+        const hasHyphenInRaw = m.includes('-');
+        const classicUs = /^[A-Z]{2,3}-\d{3,4}$|^\d{3,4}-[A-Z]{2,3}$/.test(joined);
+        scored.push({ value: joined, score: (classicUs ? 100 : 70) + (hasHyphenInRaw ? 15 : 0) });
       }
     }
 
@@ -91,16 +140,19 @@ export function extractPlateFromText(text: string, excludeVin = ''): string {
       const clean = raw.replace(/[^A-Z0-9-]/g, '').replace(/^-+|-+$/g, '');
       const alnum = clean.replace(/-/g, '');
       if (!alnum || alnum === excludeVin || PLATE_NOISE_WORDS.has(alnum)) continue;
+      if (isDecalSerial(alnum)) continue; // skip registration decal serial numbers like VA5728397
       if (/^(19|20)\d{2}$/.test(alnum)) continue; // skip model/tag years
-      if (alnum.length >= 5 && alnum.length <= 10 && /[A-Z]/.test(alnum) && /[0-9]/.test(alnum)) {
-        mixedCandidates.push(clean);
+      if (alnum.length >= 5 && alnum.length <= 8 && /[A-Z]/.test(alnum) && /[0-9]/.test(alnum)) {
+        const classicUs = /^[A-Z]{2,3}-?\d{3,4}$|^\d{3,4}-?[A-Z]{2,3}$/.test(clean);
+        scored.push({ value: clean, score: classicUs ? 90 : 55 });
       } else if (alnum.length >= 4 && alnum.length <= 8 && /^[A-Z0-9-]+$/.test(clean) && !/^\d+$/.test(alnum)) {
         fallbackCandidates.push(clean);
       }
     }
   }
 
-  return mixedCandidates[0] || fallbackCandidates[0] || '';
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.value || fallbackCandidates[0] || '';
 }
 
 /** Extracts an odometer mileage reading (whole digits) while avoiding years, decimals/trip meters, and VIN fragments. */
@@ -145,11 +197,12 @@ export function extractFromRawText(text: string, target: OcrTarget = 'any'): Omi
     };
   }
   if (target === 'plate') {
+    const license_plate = extractPlateFromText(text);
     return {
       target,
       vin: '',
-      license_plate: extractPlateFromText(text),
-      state: '',
+      license_plate,
+      state: license_plate ? extractStateFromText(text) : '',
       odometer: '',
       rawText: text,
     };
@@ -168,12 +221,13 @@ export function extractFromRawText(text: string, target: OcrTarget = 'any'): Omi
   // 'any' mode: extract carefully without letting VIN digits pollute plate/odometer
   const vin = extractVinFromText(text);
   const textWithoutVin = vin ? String(text || '').toUpperCase().replace(vin, ' ') : text;
+  const license_plate = extractPlateFromText(textWithoutVin, vin);
   return {
     target,
     vin,
     vinChecksumValid: vin ? isValidVinChecksum(vin) : undefined,
-    license_plate: extractPlateFromText(textWithoutVin, vin),
-    state: '',
+    license_plate,
+    state: license_plate ? extractStateFromText(textWithoutVin) : '',
     odometer: extractOdometerFromText(textWithoutVin),
     rawText: text,
   };
@@ -296,8 +350,8 @@ export async function scanVehicleImage(
     fallbackReason = err?.message ? `AI Vision unavailable (${err.message}); used local Tesseract.` : 'AI Vision failed; used local Tesseract.';
   }
 
-  // 2. Local on-device Tesseract.js (strictly target-scoped)
-  const rawText = await sdk.ai.ocrTextLocal(prepared);
+  // 2. Local on-device Barcode + PaddleOCR PP-OCRv4 (with Tesseract fallback), strictly target-scoped
+  const rawText = await sdk.ai.ocrTextLocal(prepared, { target });
   return {
     source: 'tesseract',
     ...extractFromRawText(rawText, target),
