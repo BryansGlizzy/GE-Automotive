@@ -398,38 +398,52 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
     }
   };
 
+  const buildCleanedVehicles = (): JobVehicleEntry[] => jobVehicles.map((entry, idx) => ({
+    id: entry.id || `veh-${idx + 1}`,
+    vin: normalizeVin(entry.vin || ''),
+    year: String(entry.year ?? '').trim(),
+    make: (entry.make || '').trim(),
+    model: (entry.model || '').trim(),
+    engine: (entry.engine || '').trim(),
+    licensePlate: (entry.licensePlate || '').trim().toUpperCase(),
+    mileage: (entry.mileage || '').replace(/[^0-9]/g, ''),
+  }));
+
+  const syncVehiclesToIntake = async (cleanedList: JobVehicleEntry[]) => {
+    const primary = cleanedList[0];
+    if (!primary) return null;
+    const updated = await sdk.jobs.updateIntake(job.id, {
+      vehicles: cleanedList,
+      vehicle: {
+        vin: primary.vin || '',
+        year: String(primary.year || ''),
+        make: primary.make || '',
+        model: primary.model || '',
+        engine: primary.engine || '',
+      },
+      fields: {
+        year: String(primary.year || ''),
+        make: primary.make || '',
+        model: primary.model || '',
+        engine: primary.engine || '',
+        vin: primary.vin || '',
+        license_plate: primary.licensePlate || '',
+        mileage: primary.mileage || '',
+      },
+    });
+    if (updated) onJobUpdated(updated);
+    return updated;
+  };
+
   const handleSaveVehicle = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy('Saving vehicle details to GlassExpense…');
     setBanner(null);
     try {
-      const cleanedList: JobVehicleEntry[] = jobVehicles.map((entry, idx) => ({
-        id: entry.id || `veh-${idx + 1}`,
-        vin: normalizeVin(entry.vin || ''),
-        year: String(entry.year ?? '').trim(),
-        make: (entry.make || '').trim(),
-        model: (entry.model || '').trim(),
-        engine: (entry.engine || '').trim(),
-        licensePlate: (entry.licensePlate || '').trim().toUpperCase(),
-        mileage: (entry.mileage || '').replace(/[^0-9]/g, ''),
-      }));
+      const cleanedList = buildCleanedVehicles();
       setJobVehicles(cleanedList);
       const primary = cleanedList[0];
-      const updated = await sdk.jobs.updateIntake(job.id, {
-        vehicles: cleanedList,
-        vehicle: {
-          vin: primary.vin || '',
-          year: String(primary.year || ''),
-          make: primary.make || '',
-          model: primary.model || '',
-          engine: primary.engine || '',
-        },
-        fields: {
-          license_plate: primary.licensePlate || '',
-          mileage: primary.mileage || '',
-        },
-      });
-      if (updated) onJobUpdated(updated);
+      await syncVehiclesToIntake(cleanedList);
 
       // Two-way Garage Sync: enrich existing Customer Subjects (VIN, plate, odometer) & save any newly added vehicles to their Garage!
       let garageSyncedCount = 0;
@@ -578,6 +592,10 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
         lines.push({ description: 'Base Diagnostic & Travel Fee', quantity: 1, unitPrice: defaultBaseFee, kind: 'fee' });
       }
       if (syncToEstimate) {
+        const cleanedList = buildCleanedVehicles();
+        if (cleanedList.some(v => v.vin || v.licensePlate || v.mileage || v.year || v.make || v.model)) {
+          await syncVehiclesToIntake(cleanedList).catch(() => {});
+        }
         await sdk.jobs.appendEstimateItems(job.id, lines);
       }
       await sdk.records.put<LaborLogRecord>({
@@ -632,6 +650,10 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
         });
       }
       if (syncToEstimate && price > 0) {
+        const cleanedList = buildCleanedVehicles();
+        if (cleanedList.some(v => v.vin || v.licensePlate || v.mileage || v.year || v.make || v.model)) {
+          await syncVehiclesToIntake(cleanedList).catch(() => {});
+        }
         await sdk.jobs.appendEstimateItems(job.id, [
           { description: `Part: ${partName.trim()}`, quantity: qty, unitPrice: price, kind: 'materials', ...(taggedVehicleId ? { vehicleId: taggedVehicleId } : {}) },
         ]);
