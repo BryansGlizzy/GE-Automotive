@@ -241,19 +241,27 @@ export default { App, mount };
 
 ## Publishing Releases (Automated via GitHub Actions)
 
-1. Bump `"version"` in both [`ge-addon.json`](./ge-addon.json) and [`package.json`](./package.json).
-2. Verify cleanly:
+> **Important (Agents & Contributors):** Pushing to `main` alone does **not** trigger a new GitHub Release or 1-click update in GlassExpense. [`.github/workflows/release.yml`](./.github/workflows/release.yml) only runs on `v*` tags (or manual `workflow_dispatch`). Whenever shipping code changes to `GE-Automotive`, **always complete all steps below and verify the workflow run**:
+
+1. Bump `"version"` in both [`ge-addon.json`](./ge-addon.json) and [`package.json`](./package.json) (must match the `vX.Y.Z` tag).
+2. Verify cleanly locally (and remove the local archive afterward so tarballs are not committed):
    ```bash
    npm run lint
-   npm run package:release   # verifies dist/client/index.js + tarball + sha256
+   npm run package:release   # verifies dist/client/index.js + ge-automotive-vX.Y.Z.tar.gz + .sha256
+   rm -f ge-automotive-v*.tar.gz ge-automotive-v*.tar.gz.sha256
    ```
-3. Commit & push to `main`, then push a matching `v*` tag:
+3. Commit & push to `main`, then create and push a matching annotated `v*` tag:
    ```bash
-   git tag -a v0.3.0 -m "v0.3.0: release summary"
+   git tag -a v0.3.3 -m "v0.3.3: release summary"
    git push origin main
-   git push origin v0.3.0
+   git push origin v0.3.3
    ```
-4. [`.github/workflows/release.yml`](./.github/workflows/release.yml) automatically typechecks, packages `ge-automotive-v0.2.1.tar.gz` + `.sha256`, and publishes a GitHub Release ready for 1-click updates inside GlassExpense.
+4. **Verify GitHub Actions & Release Assets:** Confirm [`.github/workflows/release.yml`](./.github/workflows/release.yml) succeeds and attaches both `ge-automotive-vX.Y.Z.tar.gz` and `ge-automotive-vX.Y.Z.tar.gz.sha256` to the GitHub Release (required for GlassExpense 1-click **Check Updates → Update**):
+   ```bash
+   gh run list -R BryansGlizzy/GE-Automotive --workflow=release.yml --limit 3
+   gh run watch -R BryansGlizzy/GE-Automotive --exit-status
+   gh release view v0.3.3 -R BryansGlizzy/GE-Automotive --json tagName,assets
+   ```
 
 ---
 
