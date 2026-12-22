@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   JOB_STAGES, PHOTO_CATEGORIES,
   type AppRecordView, type CustomerJobHistoryItem, type CustomerProfileView, type CustomerSubjectView,
@@ -14,6 +14,7 @@ import {
   computeBillableHours, createEmptyTimer, formatElapsedClock, formatElapsedHuman,
   getElapsedMs, pauseTimer, resetTimer, startTimer, stopTimerForCompletion,
 } from '../lib/timer';
+import { computeJobPaymentView, computeLocalWorkTotals } from '../lib/workTotals';
 import {
   ArrowLeftIcon, CameraIcon, CarIcon, CheckIcon, ClockIcon, DollarIcon, MapPinIcon, NavigationIcon,
   PauseIcon, PlayIcon, PlusIcon, RotateCcwIcon, ScanIcon, SparklesIcon, TrashIcon,
@@ -195,14 +196,17 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
         setCustomerSubjects([]);
         setCustomerHistory([]);
       }
+      const localWork = computeLocalWorkTotals(lRecs, pRecs);
       if (invSummary) {
         setInvoiceSummary(invSummary);
         onPaymentChanged?.(job.id, invSummary);
-        if (invSummary.balance > 0) setPayAmount(invSummary.balance.toFixed(2));
-        else if (invSummary.grandTotal > 0) setPayAmount(invSummary.grandTotal.toFixed(2));
         const preferredMethod = invSummary.paymentMethods.find(m => m.enabled)?.key;
         if (preferredMethod) setPayMethod(prev => (prev === 'cash' ? preferredMethod : prev));
       }
+      const nextPayView = computeJobPaymentView(localWork, invSummary);
+      if (nextPayView.balance > 0) setPayAmount(nextPayView.balance.toFixed(2));
+      else if (nextPayView.totalDue > 0 && !nextPayView.fullyPaid) setPayAmount(nextPayView.totalDue.toFixed(2));
+      else setPayAmount('');
       if (statusRecs[0]) {
         setStatusRecId(statusRecs[0].id);
         setStage(statusRecs[0].data.stage);
@@ -688,13 +692,16 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
     }
   };
 
+  const localWorkTotals = useMemo(() => computeLocalWorkTotals(laborLogs, partLogs), [laborLogs, partLogs]);
+  const paymentView = useMemo(() => computeJobPaymentView(localWorkTotals, invoiceSummary), [localWorkTotals, invoiceSummary]);
+
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sdk.jobs.recordPayment) {
       setBanner({ kind: 'err', text: 'Update GlassExpense to enable direct payment sync.' });
       return;
     }
-    const amt = Number(payAmount) || (invoiceSummary?.balance ?? 0);
+    const amt = Number(payAmount) || paymentView.balance;
     if (!(amt > 0)) {
       setBanner({ kind: 'err', text: 'Enter a payment amount greater than $0.00 (or log labor/parts first).' });
       return;
@@ -711,7 +718,8 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
       setInvoiceSummary(updated);
       onPaymentChanged?.(job.id, updated);
       setPayRef('');
-      setPayAmount(updated.balance > 0 ? updated.balance.toFixed(2) : '');
+      const updatedView = computeJobPaymentView(localWorkTotals, updated);
+      setPayAmount(updatedView.balance > 0 ? updatedView.balance.toFixed(2) : '');
       const methodLabel = updated.paymentMethods.find(m => m.key === payMethod)?.label || payMethod;
       const docLabel = updated.docType === 'invoice' ? 'Invoice' : 'Estimate (not finalized)';
       setBanner({
@@ -830,14 +838,14 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
                   Returning · {customerHistory.length} prior {customerHistory.length === 1 ? 'visit' : 'visits'}
                 </span>
               )}
-              {invoiceSummary?.fullyPaid && (
+              {paymentView.fullyPaid && (
                 <span style={{
                   display: 'inline-flex', alignItems: 'center', gap: 4,
                   padding: '3px 10px', borderRadius: 999, fontSize: 11, fontWeight: 800,
                   background: 'var(--fa-success-soft)', color: 'var(--fa-success)', letterSpacing: '0.04em',
                 }}>
                   <CheckIcon size={12} />
-                  PAID{invoiceSummary.payments.length > 0 ? ` · ${(invoiceSummary.paymentMethods.find(m => m.key === invoiceSummary.payments[invoiceSummary.payments.length - 1].method)?.label || invoiceSummary.payments[invoiceSummary.payments.length - 1].method).toUpperCase()}` : ''}
+                  PAID{invoiceSummary && invoiceSummary.payments.length > 0 ? ` · ${(invoiceSummary.paymentMethods.find(m => m.key === invoiceSummary.payments[invoiceSummary.payments.length - 1].method)?.label || invoiceSummary.payments[invoiceSummary.payments.length - 1].method).toUpperCase()}` : ''}
                 </span>
               )}
             </div>
@@ -1618,21 +1626,28 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
                   <DollarIcon size={16} color="var(--fa-success)" />
                   <span>Payment Status</span>
                 </div>
-                {invoiceSummary && (
-                  <span style={{
-                    fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 999,
-                    background: invoiceSummary.fullyPaid ? 'var(--fa-success-soft)' : 'var(--fa-surface-subtle)',
-                    color: invoiceSummary.fullyPaid ? 'var(--fa-success)' : 'var(--fa-text-muted)',
-                    border: '1px solid var(--fa-border)',
-                  }}>
-                    {invoiceSummary.fullyPaid
-                      ? `Paid ($${invoiceSummary.paid.toFixed(2)})`
-                      : invoiceSummary.grandTotal > 0
-                        ? `Due $${invoiceSummary.balance.toFixed(2)} of $${invoiceSummary.grandTotal.toFixed(2)}`
-                        : 'Unpaid'}
-                  </span>
-                )}
+                <span style={{
+                  fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 999,
+                  background: paymentView.fullyPaid ? 'var(--fa-success-soft)' : 'var(--fa-surface-subtle)',
+                  color: paymentView.fullyPaid ? 'var(--fa-success)' : 'var(--fa-text-muted)',
+                  border: '1px solid var(--fa-border)',
+                }}>
+                  {paymentView.fullyPaid
+                    ? `Paid ($${paymentView.paid.toFixed(2)})`
+                    : paymentView.totalDue > 0
+                      ? `Due $${paymentView.balance.toFixed(2)} of $${paymentView.totalDue.toFixed(2)}`
+                      : 'Unpaid'}
+                </span>
               </div>
+
+              {(localWorkTotals.grandTotal > 0 || localWorkTotals.partsCostTotal > 0) && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: '8px 10px', borderRadius: 12, background: 'var(--fa-surface-subtle)', border: '1px solid var(--fa-border)', fontSize: 12 }}>
+                  <span><strong>Logged Total:</strong> ${localWorkTotals.grandTotal.toFixed(2)}</span>
+                  {localWorkTotals.partsCostTotal > 0 && (
+                    <span style={{ color: 'var(--fa-text-muted)' }}><strong>Parts Expense:</strong> ${localWorkTotals.partsCostTotal.toFixed(2)}</span>
+                  )}
+                </div>
+              )}
 
               {invoiceSummary?.payments && invoiceSummary.payments.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 10px', borderRadius: 12, background: 'var(--fa-success-soft)', fontSize: 12 }}>
@@ -1648,7 +1663,7 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
                 </div>
               )}
 
-              {(!invoiceSummary || !invoiceSummary.fullyPaid) && (
+              {!paymentView.fullyPaid && (
                 <>
                   <div>
                     <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--fa-text-muted)', marginBottom: 5 }}>Payment Method</label>
@@ -1693,7 +1708,7 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
                         min="0.01"
                         value={payAmount}
                         onChange={(e) => setPayAmount(e.target.value)}
-                        placeholder={invoiceSummary?.balance ? invoiceSummary.balance.toFixed(2) : '0.00'}
+                        placeholder={paymentView.balance > 0 ? paymentView.balance.toFixed(2) : '0.00'}
                         className="fa-input"
                         required
                       />
