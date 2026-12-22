@@ -44,6 +44,7 @@ const CSS = `
 
   position: relative;
   min-height: 100vh;
+  min-height: 100dvh;
   color: var(--fa-text);
   background-color: var(--fa-bg);
   background-image:
@@ -54,7 +55,7 @@ const CSS = `
   background-attachment: fixed;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
-  padding-bottom: 108px;
+  padding-bottom: calc(96px + var(--ge-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 .fa-root[data-theme="dark"] {
@@ -127,7 +128,7 @@ const CSS = `
   position: sticky;
   top: 0;
   z-index: 30;
-  padding: 12px 16px;
+  padding: calc(12px + var(--ge-safe-top, env(safe-area-inset-top, 0px))) 16px 12px;
   background: var(--fa-glass-bg);
   backdrop-filter: var(--fa-blur-dock);
   -webkit-backdrop-filter: var(--fa-blur-dock);
@@ -139,7 +140,7 @@ const CSS = `
   position: fixed;
   left: 0;
   right: 0;
-  bottom: max(14px, env(safe-area-inset-bottom));
+  bottom: max(12px, var(--ge-safe-bottom, env(safe-area-inset-bottom, 0px)));
   z-index: 40;
   display: flex;
   justify-content: center;
