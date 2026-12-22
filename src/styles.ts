@@ -236,10 +236,19 @@ const CSS = `
   box-shadow: 0 1px 0 var(--fa-specular-edge) inset;
   border-radius: 15px;
   padding: 10px 14px;
-  font-size: 14px;
+  font-size: 16px;
   color: var(--fa-text);
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+/* Prevent iOS Safari / standalone PWA auto-zoom when tapping inputs, selects, or textareas (< 16px triggers WebKit zoom). */
+@media (hover: none) and (pointer: coarse) {
+  .fa-root input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  .fa-root select,
+  .fa-root textarea {
+    font-size: 16px !important;
+  }
 }
 
 .fa-input:focus {
