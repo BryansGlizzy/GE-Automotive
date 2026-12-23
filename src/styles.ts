@@ -43,8 +43,8 @@ const CSS = `
   --fa-input-bg: rgba(255, 255, 255, 0.32);
 
   position: relative;
+  min-height: 100%;
   min-height: 100vh;
-  min-height: 100dvh;
   color: var(--fa-text);
   background-color: var(--fa-bg);
   background-image:
@@ -128,7 +128,7 @@ const CSS = `
   position: sticky;
   top: 0;
   z-index: 30;
-  padding: calc(12px + var(--ge-safe-top, env(safe-area-inset-top, 0px))) 16px 12px;
+  padding: calc(18px + var(--ge-safe-top, env(safe-area-inset-top, 0px))) 16px 12px;
   background: var(--fa-glass-bg);
   backdrop-filter: var(--fa-blur-dock);
   -webkit-backdrop-filter: var(--fa-blur-dock);
@@ -140,7 +140,7 @@ const CSS = `
   position: fixed;
   left: 0;
   right: 0;
-  bottom: max(12px, var(--ge-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  bottom: max(16px, calc(var(--ge-safe-bottom, env(safe-area-inset-bottom, 0px)) + 4px));
   z-index: 40;
   display: flex;
   justify-content: center;
