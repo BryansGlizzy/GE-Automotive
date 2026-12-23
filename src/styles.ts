@@ -128,7 +128,7 @@ const CSS = `
   position: sticky;
   top: 0;
   z-index: 30;
-  padding: calc(18px + var(--ge-safe-top, env(safe-area-inset-top, 0px))) 16px 12px;
+  padding: calc(12px + var(--ge-safe-top, env(safe-area-inset-top, 0px)) * 1.35) 16px 12px;
   background: var(--fa-glass-bg);
   backdrop-filter: var(--fa-blur-dock);
   -webkit-backdrop-filter: var(--fa-blur-dock);
