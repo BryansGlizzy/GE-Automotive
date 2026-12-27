@@ -79,6 +79,8 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
   const safeVehicleIdx = Math.min(activeVehicleIdx, Math.max(0, jobVehicles.length - 1));
   const activeVehicle = jobVehicles[safeVehicleIdx] || jobVehicles[0];
   const [workVehicleId, setWorkVehicleId] = useState<string>(() => initialJobVehicles(job)[0]?.id || 'veh-1');
+  const [photoVehicleId, setPhotoVehicleId] = useState<string>(() => initialJobVehicles(job)[0]?.id || 'veh-1');
+  const [photoViewAll, setPhotoViewAll] = useState<boolean>(true);
 
   const updateActiveVehicle = (patch: Partial<JobVehicleEntry>) => {
     setJobVehicles(prev => prev.map((entry, idx) => (idx === safeVehicleIdx ? { ...entry, ...patch } : entry)));
@@ -98,6 +100,7 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
       const next = [...prev, { id: newId, year: '', make: '', model: '', engine: '', vin: '', licensePlate: '', mileage: '' }];
       setActiveVehicleIdx(next.length - 1);
       setWorkVehicleId(newId);
+      setPhotoVehicleId(newId);
       return next;
     });
   };
@@ -111,6 +114,7 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
       const nextIdx = Math.max(0, Math.min(idx, next.length - 1));
       setActiveVehicleIdx(nextIdx);
       if (workVehicleId === prev[idx]?.id) setWorkVehicleId(next[nextIdx]?.id || '');
+      if (photoVehicleId === prev[idx]?.id) setPhotoVehicleId(next[nextIdx]?.id || '');
       return next;
     });
   };
@@ -320,12 +324,13 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
       const engineLabel = formatOcrEngineLabel(res);
       const diag = formatOcrDiagnosticSuffix(res);
 
-      const vehTag = jobVehicles.length > 1 ? `[${vehicleChipLabel(activeVehicle, safeVehicleIdx)}] ` : '';
-      // Attach the scan photo automatically to the job under the matching category
+      const activeVehLabel = activeVehicle ? vehicleChipLabel(activeVehicle, safeVehicleIdx) : undefined;
+      // Attach the scan photo automatically to the active vehicle under the matching category
       const cat: PhotoCategory = target === 'vin' ? 'vin' : target === 'plate' ? 'plate' : 'diagnostic';
       await sdk.attachments.upload(job.id, file, {
         category: cat,
-        caption: `${vehTag}${label} scan (${engineLabel})`,
+        caption: `${label} scan (${engineLabel})`,
+        ...(activeVehicle?.id ? { vehicleId: activeVehicle.id, vehicleLabel: activeVehLabel } : {}),
       });
 
       if (target === 'vin') {
@@ -565,13 +570,24 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
     setBusy('Encrypting & uploading photo…');
     setBanner(null);
     try {
+      const targetIdx = jobVehicles.length > 1
+        ? jobVehicles.findIndex(v => v.id === photoVehicleId)
+        : 0;
+      const targetVeh = targetIdx >= 0 ? jobVehicles[targetIdx] : undefined;
+      const targetLabel = targetVeh ? vehicleChipLabel(targetVeh, targetIdx) : undefined;
       await sdk.attachments.upload(job.id, file, {
         category: photoCat,
         caption: photoCaption.trim() || undefined,
+        ...(targetVeh?.id ? { vehicleId: targetVeh.id, vehicleLabel: targetLabel } : {}),
       });
       setPhotoCaption('');
       await loadJobData();
-      setBanner({ kind: 'ok', text: 'Encrypted photo attached to job.' });
+      setBanner({
+        kind: 'ok',
+        text: targetLabel && jobVehicles.length > 1
+          ? `Encrypted photo attached to ${targetLabel}.`
+          : 'Encrypted photo attached to job.',
+      });
     } catch (e: any) {
       setBanner({ kind: 'err', text: e?.message || 'Photo upload failed' });
     } finally {
@@ -1206,7 +1222,7 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
                 >
                   <button
                     type="button"
-                    onClick={() => { setActiveVehicleIdx(idx); setWorkVehicleId(jv.id); }}
+                    onClick={() => { setActiveVehicleIdx(idx); setWorkVehicleId(jv.id); setPhotoVehicleId(jv.id); }}
                     style={{ background: 'none', border: 'none', color: 'inherit', font: 'inherit', cursor: 'pointer', padding: 0 }}
                   >
                     {vehicleChipLabel(jv, idx)}
@@ -1383,6 +1399,7 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
                                 }];
                                 setActiveVehicleIdx(next.length - 1);
                                 setWorkVehicleId(s.id);
+                                setPhotoVehicleId(s.id);
                                 return next;
                               });
                             }}
@@ -1450,7 +1467,71 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
       {/* SECTION 2: ENCRYPTED PHOTOS */}
       {activeSection === 'photos' && (
         <div className="fa-glass" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ fontWeight: 700, fontSize: 15 }}>Encrypted Job Photos</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>Encrypted Job Photos</div>
+            {jobVehicles.length > 1 && (
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button
+                  type="button"
+                  className="fa-chip"
+                  data-active={photoViewAll}
+                  onClick={() => setPhotoViewAll(true)}
+                  style={{ padding: '3px 9px', fontSize: 11 }}
+                >
+                  All Grouped ({attachments.length})
+                </button>
+                <button
+                  type="button"
+                  className="fa-chip"
+                  data-active={!photoViewAll}
+                  onClick={() => setPhotoViewAll(false)}
+                  style={{ padding: '3px 9px', fontSize: 11 }}
+                >
+                  Selected Only
+                </button>
+              </div>
+            )}
+          </div>
+
+          {jobVehicles.length > 1 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--fa-text-soft)' }}>
+                Pair New Photos With Vehicle
+              </div>
+              <div className="fa-scroll-row">
+                {jobVehicles.map((jv, idx) => {
+                  const count = attachments.filter(a => a.meta?.vehicleId === jv.id).length;
+                  const active = photoVehicleId === jv.id;
+                  return (
+                    <button
+                      key={jv.id}
+                      type="button"
+                      className="fa-chip"
+                      data-active={active}
+                      onClick={() => setPhotoVehicleId(jv.id)}
+                    >
+                      {vehicleChipLabel(jv, idx)} ({count})
+                    </button>
+                  );
+                })}
+                {(() => {
+                  const vehIds = new Set(jobVehicles.map(v => v.id));
+                  const genCount = attachments.filter(a => !a.meta?.vehicleId || !vehIds.has(a.meta.vehicleId)).length;
+                  return (
+                    <button
+                      type="button"
+                      className="fa-chip"
+                      data-active={photoVehicleId === ''}
+                      onClick={() => setPhotoVehicleId('')}
+                    >
+                      General Job ({genCount})
+                    </button>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+
           <div className="fa-scroll-row">
             {PHOTO_CATEGORIES.map(c => (
               <button
@@ -1487,39 +1568,95 @@ export default function JobWorkspace({ sdk, job, vehicles, initialStage, onBack,
             </button>
           </div>
 
-          {attachments.length === 0 ? (
-            <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--fa-text-muted)' }}>
-              No photos attached yet. All photos are encrypted with this job’s E2EE key before upload.
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))', gap: 10 }}>
-              {attachments.map(att => (
-                <div key={att.id} style={{ borderRadius: 16, overflow: 'hidden', border: '1px solid var(--fa-border)', background: 'var(--fa-surface-subtle)' }}>
-                  <div style={{ aspectRatio: '4/3', background: 'rgba(15,23,42,0.08)', position: 'relative' }}>
-                    {photoUrls[att.id] && (
-                      <img src={photoUrls[att.id]} alt={att.meta?.caption || att.category} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    )}
-                    <span style={{ position: 'absolute', top: 6, left: 6, padding: '2px 7px', borderRadius: 8, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', background: 'rgba(15,23,42,0.68)', color: '#fff' }}>
-                      {att.category}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={async () => { await sdk.attachments.remove(job.id, att.id); await loadJobData(); }}
-                      style={{ position: 'absolute', top: 6, right: 6, width: 24, height: 24, borderRadius: 8, border: 'none', background: 'rgba(225,29,72,0.85)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-                      title="Delete photo"
-                    >
-                      <TrashIcon size={12} />
-                    </button>
-                  </div>
-                  {att.meta?.caption && (
-                    <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--fa-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {att.meta.caption}
+          {(() => {
+            const renderPhotoGrid = (list: JobAttachmentView[]) => (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))', gap: 10 }}>
+                {list.map(att => (
+                  <div key={att.id} style={{ borderRadius: 16, overflow: 'hidden', border: '1px solid var(--fa-border)', background: 'var(--fa-surface-subtle)' }}>
+                    <div style={{ aspectRatio: '4/3', background: 'rgba(15,23,42,0.08)', position: 'relative' }}>
+                      {photoUrls[att.id] && (
+                        <img src={photoUrls[att.id]} alt={att.meta?.caption || att.category} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      )}
+                      <span style={{ position: 'absolute', top: 6, left: 6, padding: '2px 7px', borderRadius: 8, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', background: 'rgba(15,23,42,0.68)', color: '#fff' }}>
+                        {att.category}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => { await sdk.attachments.remove(job.id, att.id); await loadJobData(); }}
+                        style={{ position: 'absolute', top: 6, right: 6, width: 24, height: 24, borderRadius: 8, border: 'none', background: 'rgba(225,29,72,0.85)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                        title="Delete photo"
+                      >
+                        <TrashIcon size={12} />
+                      </button>
                     </div>
-                  )}
+                    {att.meta?.caption && (
+                      <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--fa-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {att.meta.caption}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+
+            if (attachments.length === 0) {
+              return (
+                <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--fa-text-muted)' }}>
+                  No photos attached yet. All photos are encrypted with this job’s E2EE key before upload.
                 </div>
-              ))}
-            </div>
-          )}
+              );
+            }
+
+            if (jobVehicles.length > 1) {
+              const vehIds = new Set(jobVehicles.map(v => v.id));
+              if (!photoViewAll) {
+                const filtered = photoVehicleId
+                  ? attachments.filter(a => a.meta?.vehicleId === photoVehicleId)
+                  : attachments.filter(a => !a.meta?.vehicleId || !vehIds.has(a.meta.vehicleId));
+                if (filtered.length === 0) {
+                  const selIdx = jobVehicles.findIndex(v => v.id === photoVehicleId);
+                  const selLabel = selIdx >= 0 ? vehicleChipLabel(jobVehicles[selIdx], selIdx) : 'General Job';
+                  return (
+                    <div style={{ padding: 20, textAlign: 'center', fontSize: 13, color: 'var(--fa-text-muted)' }}>
+                      No photos paired with {selLabel} yet. Tap <strong>Snap</strong> above to attach one.
+                    </div>
+                  );
+                }
+                return renderPhotoGrid(filtered);
+              }
+
+              const groups: Array<{ key: string; title: string; items: JobAttachmentView[] }> = [
+                ...jobVehicles.map((jv, idx) => ({
+                  key: jv.id,
+                  title: vehicleChipLabel(jv, idx),
+                  items: attachments.filter(a => a.meta?.vehicleId === jv.id),
+                })),
+                {
+                  key: '__general__',
+                  title: 'General Job Photos',
+                  items: attachments.filter(a => !a.meta?.vehicleId || !vehIds.has(a.meta.vehicleId)),
+                },
+              ].filter(g => g.items.length > 0);
+
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  {groups.map(grp => (
+                    <div key={grp.key} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--fa-text)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <span>{grp.title}</span>
+                        <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--fa-text-soft)' }}>
+                          {grp.items.length} {grp.items.length === 1 ? 'photo' : 'photos'}
+                        </span>
+                      </div>
+                      {renderPhotoGrid(grp.items)}
+                    </div>
+                  ))}
+                </div>
+              );
+            }
+
+            return renderPhotoGrid(attachments);
+          })()}
         </div>
       )}
 

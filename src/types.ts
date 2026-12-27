@@ -228,7 +228,7 @@ export interface JobAttachmentView {
   category: string;
   file_url: string;
   mime: string;
-  meta: { caption?: string; filename?: string; taken_at?: string };
+  meta: { caption?: string; filename?: string; taken_at?: string; vehicleId?: string; vehicleLabel?: string };
   created_at: string;
 }
 
@@ -331,7 +331,7 @@ export interface GeAddonSdk {
   };
   attachments: {
     list: (jobId: string, opts?: { appOnly?: boolean }) => Promise<JobAttachmentView[]>;
-    upload: (jobId: string, file: File | Blob, opts?: { category?: string; caption?: string; filename?: string }) => Promise<JobAttachmentView>;
+    upload: (jobId: string, file: File | Blob, opts?: { category?: string; caption?: string; filename?: string; vehicleId?: string; vehicleLabel?: string }) => Promise<JobAttachmentView>;
     downloadBlobUrl: (jobId: string, attachment: JobAttachmentView) => Promise<string>;
     remove: (jobId: string, attachmentId: string) => Promise<void>;
   };
